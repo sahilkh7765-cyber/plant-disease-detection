@@ -30,9 +30,10 @@ def set_seed(seed):
     torch.cuda.manual_seed_all(seed)
 
 
-def run_dir(model_name, subset):
-    # keep smoke-test outputs separate so they never overwrite real runs
-    return config.OUTPUT_DIR / (f"{model_name}_subset" if subset else model_name)
+def run_dir(model_name, subset, negatives=False):
+    # keep smoke-test and negative-class runs separate so they never overwrite the original runs
+    name = model_name + ("_neg" if negatives else "") + ("_subset" if subset else "")
+    return config.OUTPUT_DIR / name
 
 
 def run_epoch(model, loader, criterion, device, optimizer=None, scaler=None):
@@ -78,15 +79,17 @@ def main():
     parser.add_argument("--model", default="mobilenet", choices=config.MODEL_NAMES)
     parser.add_argument("--epochs", type=int, default=config.EPOCHS)
     parser.add_argument("--subset", type=int, default=None, help="train on N images only (smoke test)")
+    parser.add_argument("--negatives", action="store_true", help="add the 39th 'Not a leaf' class")
     parser.add_argument("--lr", type=float, default=config.LR)
     parser.add_argument("--batch-size", type=int, default=config.BATCH_SIZE)
     args = parser.parse_args()
 
     set_seed(config.SEED)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Device: {device} | model: {args.model} | epochs: {args.epochs} | subset: {args.subset}")
+    print(f"Device: {device} | model: {args.model} | epochs: {args.epochs} | subset: {args.subset} | "
+          f"negatives: {args.negatives}")
 
-    loaders, class_names = get_loaders(args.batch_size, args.subset)
+    loaders, class_names = get_loaders(args.batch_size, args.subset, negatives=args.negatives)
     print(f"train {len(loaders['train'].dataset)} | val {len(loaders['val'].dataset)} | "
           f"test {len(loaders['test'].dataset)} | classes {len(class_names)}")
 
@@ -96,7 +99,7 @@ def main():
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
     scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
 
-    out_dir = run_dir(args.model, args.subset)
+    out_dir = run_dir(args.model, args.subset, args.negatives)
     out_dir.mkdir(parents=True, exist_ok=True)
     best_acc, history = 0.0, []
     start = time.time()
@@ -118,7 +121,8 @@ def main():
     df = pd.DataFrame(history)
     df.to_csv(out_dir / "history.csv", index=False)
     plot_history(df, out_dir / "history.png")
-    meta = {"model": args.model, "epochs": args.epochs, "subset": args.subset, "batch_size": args.batch_size,
+    meta = {"model": args.model, "epochs": args.epochs, "subset": args.subset, "negatives": args.negatives,
+            "num_classes": len(class_names), "batch_size": args.batch_size,
             "lr": args.lr, "best_val_acc": best_acc, "train_time_sec": train_time, "device": str(device),
             "gpu": torch.cuda.get_device_name(0) if device.type == "cuda" else None}
     (out_dir / "train_meta.json").write_text(json.dumps(meta, indent=2))

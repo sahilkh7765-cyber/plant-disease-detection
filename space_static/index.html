@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plant Leaf Disease Detection</title>
+  <style>
+    :root { --green: #2f7d32; --border: #d9e2d9; --muted: #5f6b5f; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d261d; background: #f6f8f5; }
+    main { max-width: 860px; margin: 0 auto; padding: 32px 20px 48px; }
+    h1 { margin: 0 0 6px; font-size: 1.7rem; }
+    .sub { margin: 0 0 24px; color: var(--muted); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 260px;
+            border: 2px dashed var(--border); border-radius: 10px; cursor: pointer; text-align: center; color: var(--muted); }
+    .drop.over { border-color: var(--green); background: #eef6ee; }
+    .drop img { max-width: 100%; max-height: 300px; border-radius: 8px; }
+    input[type=file] { display: none; }
+    h2 { margin: 0 0 12px; font-size: 1.05rem; }
+    .row { margin-bottom: 14px; }
+    .row .name { display: flex; justify-content: space-between; font-size: .95rem; margin-bottom: 4px; }
+    .bar { height: 10px; background: #e8ede8; border-radius: 5px; overflow: hidden; }
+    .bar span { display: block; height: 100%; background: var(--green); }
+    #status { color: var(--muted); font-size: .9rem; min-height: 1.2em; }
+    .examples { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+    .examples img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 2px solid transparent; }
+    .examples img:hover { border-color: var(--green); }
+    .note { margin-top: 24px; font-size: .85rem; color: var(--muted); line-height: 1.5; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>🌿 Plant leaf disease detection</h1>
+  <p class="sub">EfficientNet-B0 trained on PlantVillage (38 classes, 14 crops). Runs entirely in your browser, and your image is never uploaded.</p>
+
+  <div class="grid">
+    <div class="card">
+      <label class="drop" id="drop" for="file">
+        <span id="placeholder">Click or drop a leaf photo here</span>
+        <img id="preview" alt="" hidden>
+      </label>
+      <input type="file" id="file" accept="image/*">
+      <div class="examples" id="examples">
+        <img src="examples/tomato.jpg" alt="Tomato example" title="Example: tomato">
+        <img src="examples/apple.jpg" alt="Apple example" title="Example: apple">
+        <img src="examples/corn.jpg" alt="Corn example" title="Example: corn">
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Top-3 predictions</h2>
+      <div id="results"><p id="status">Loading model…</p></div>
+    </div>
+  </div>
+
+  <p class="note">
+    <strong>Limitations:</strong> PlantVillage images are lab photos of single leaves on plain backgrounds.
+    Real field photos, other crops and diseases outside the 38 classes will often be classified wrongly.
+    The model always picks one of its 38 classes. This is a student project, not a diagnostic tool.
+    The full app with Grad-CAM heatmaps runs locally. See the
+    <a href="https://github.com/sahilkh7765-cyber/plant-disease-detection">GitHub repo</a>.
+  </p>
+  <pre id="test-output" hidden></pre>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

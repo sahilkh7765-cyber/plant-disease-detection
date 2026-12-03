@@ -8,12 +8,14 @@ import pytest
 import torch
 from PIL import Image
 
+from src import config
 from src.gradcam import explain
 from src.model import build_model
-from src.predict import load_model, predict
+from src.predict import is_low_confidence, load_model, predict, pretty
 
-NUM_CLASSES = 38
-CLASS_NAMES = [f"Plant{i}___disease{i}" for i in range(NUM_CLASSES)]
+# 38 crop classes + "Not a leaf" appended last, like the deployed model
+NUM_CLASSES = 39
+CLASS_NAMES = [f"Plant{i}___disease{i}" for i in range(NUM_CLASSES - 1)] + [config.NEG_CLASS]
 
 
 @pytest.fixture(params=["mobilenet", "resnet18", "efficientnet"])
@@ -64,3 +66,15 @@ def test_gradcam_output(ckpt_path, leaf_image):
     heatmap, idx = explain(model, model_name, leaf_image)
     assert heatmap.size == (224, 224)
     assert 0 <= idx < NUM_CLASSES
+
+
+def test_negative_class_is_last_and_pretty():
+    assert CLASS_NAMES[-1] == config.NEG_CLASS
+    assert pretty(config.NEG_CLASS) == "Not a leaf / unsupported"
+    assert pretty("Tomato___Early_blight") == "Tomato - Early blight"
+
+
+def test_low_confidence_flag():
+    assert is_low_confidence([("a", 0.69), ("b", 0.2), ("c", 0.1)])
+    assert not is_low_confidence([("a", 0.70), ("b", 0.2), ("c", 0.1)])
+    assert config.LOW_CONF == 0.70

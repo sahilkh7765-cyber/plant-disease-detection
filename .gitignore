@@ -22,3 +22,6 @@ checkpoints/
 .idea/
 .gradio/
 flagged/
+
+# copyrighted test photos from the internet (local only)
+test_images/

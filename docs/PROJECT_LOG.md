@@ -70,9 +70,9 @@ dataset. First run: **15 passed in 8.76 s**.
 **Docker.** I wrote a CPU-only Dockerfile (python:3.12-slim, CPU torch wheels, non-root user, port 7860).
 **I could not build or run it**, because Docker isn't installed on my machine. It's untested.
 
-**Deployment.** `scripts/deploy_space.ps1` creates the Space and uploads only the files the app needs. The README has the
-Spaces YAML header. At the time of writing, the Space is **not deployed yet**: I have to log in to Hugging Face
-myself first (`hf auth login`). The GitHub push comes after this journal, once pytest passes again.
+**Deployment.** When this section was first written, the plan was a Gradio Space, and it wasn't deployed yet. It was pushed to
+GitHub right after. Later that evening it became a free *static* Space running the model in the browser, and then a
+39-class model. See section 9.
 
 ## 3. What went wrong and how I fixed it
 
@@ -199,7 +199,8 @@ I haven't looked into why.
 - Run 3+ seeds per model and report mean ± std.
 - Export to ONNX (and TFLite for MobileNetV2) and measure speed on a phone.
 - Dig into MobileNetV2's spider mites → target spot errors with Grad-CAM.
-- Add an "unknown / not a leaf" rejection (confidence threshold or out-of-distribution detection).
+- ~~Add an "unknown / not a leaf" rejection.~~ Done as a 39th class + 0.70 warning (section 9). A real out-of-distribution
+  method and a field-photo test set are still to do.
 
 ## 8. Lessons learned
 
@@ -213,3 +214,53 @@ I haven't looked into why.
 - **Smoke-test with `--subset` first.** A 30-second run showed the whole train → evaluate → compare pipeline
   worked before I spent 18 minutes of GPU time.
 - **Re-read my own claims against the numbers** before publishing. I found one sentence in my README that wasn't true.
+
+## 9. Updates after the first version
+
+### 3 Dec 2026, ~23:00–23:10: static in-browser demo
+Hugging Face now needs a paid plan for Gradio/Docker Spaces, so I switched to a free **static** Space.
+- Exported EfficientNet-B0 to ONNX (opset 17, 15.5 MB). Against PyTorch on 5 test images: same top-1, max diff 1.96e-05 (logits).
+- `space_static/` runs it with onnxruntime-web. I tested it in headless Chrome: on the 3 examples, the probabilities match PyTorch within 2.4e-07.
+- **Gotcha:** on a 640×480 photo, the browser gave 98.8% vs 99.8% in PyTorch (same top-3). The browser canvas resizes differently from PIL.
+  I put this in the README.
+- Deployed and checked the live site. (The Space also has a leftover `style.css` from HF's template. Harmless.)
+
+### 3–4 Dec 2026, 23:40–00:45: 39th class "Not a leaf / unsupported"
+**Why:** a red sports car came out as *Tomato healthy*. I first noted 56.5% from the browser demo. Re-measured in PyTorch it was
+62.3%, and the potato field photo was 54.6% (64.8% in the browser). I checked it: **the browser numbers exactly reproduce mine**,
+so the whole gap is the resizing difference above.
+
+**Negative data (6,044 images, never committed):** COCO 2,500, DTD 1,200, Flowers-102 1,600, Folio 519, Swedish Leaf 225.
+I removed anything that could show one of the 14 crops: 666 COCO images (labels/captions) and 6 Folio species.
+
+**What went wrong:**
+1. **Flavia: HTTP 403.** SourceForge refused all three download URLs (the body just said `no`). I didn't try to get around it,
+   and dropped the source. That lost ~1,600 planned plain-background leaves.
+2. **The official Oxford server was very slow** (~80–100 KB/s, so ~3 h for DTD + Flowers). With my OK, I switched to HF mirrors and
+   checked that their counts match the official ones exactly (5,640 and 8,189). My first speed test was wrong: I forgot `curl -L`,
+   so I measured a 343-byte redirect page.
+3. **Flowers mirror crashed my script:** `TypeError: 'NoneType' object is not subscriptable`. The parquet files have no HF
+   metadata, and that's where I read class names from. I added a fallback to the HF dataset-viewer API. Its labels were just numbers,
+   so I checked the 102 real names from another mirror. None is a crop.
+4. **Killing the first download run lost COCO's manifest rows.** The manifest is only written at the end. I re-ran COCO from the zip
+   that was already on disk. I checked that the server answered 416, so it didn't download 778 MB again. Fixed seed, so it saved the same images.
+5. **Browser cache served the old model** during local testing. The car still showed *Tomato healthy*, and a stale screenshot fooled me
+   at first. Fix: the model and class list now load from versioned URLs (`?v=39cls-v1`), so visitors also get the new model.
+
+**Setup:** the leaf split was left unchanged (checked SHA-256 before and after). Negatives: 500 held out first, then capped at
+3 × average leaf class = 4,287 → 3,000 / 643 / 644. EfficientNet-B0 only, same settings. Training took 7.0 min; the best checkpoint
+was from epoch 4 (val 99.49%).
+
+**Before → after (real numbers from `outputs/*/rejection.json`):**
+- Leaf accuracy 99.69% → **99.55%**, macro F1 0.9947 → 0.9921 (25 → 37 errors; new ones are mostly potato late blight → tomato late
+  blight). A small drop, and with one seed I can't separate it from noise.
+- Leaves predicted "Not a leaf": 0 of 8,146.
+- Held-out negatives confidently called a crop: **32.6% → 0.6%** (3 of 500: an elephant, a scaly texture, a painting).
+- Sports car: *Tomato healthy* 62.3% → *Not a leaf* 99.99%.
+- **Potato field photo: *Potato early blight* 54.6% → *Not a leaf* 99.99%.** It was right before, and it's wrong now.
+
+**What I learned from it:**
+- A negative class can turn into "doesn't look like my training photos". 0 of 8,146 lab leaves were rejected, but the one
+  real field photo was. The held-out negatives come from the same sources as the training ones, so 99.2% rejection is optimistic.
+- A confidence threshold is not out-of-distribution detection. The old model was ≥ 70% sure on a third of the random images.
+- When a test result looks too familiar, suspect caching before believing it.

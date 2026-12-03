@@ -4,3 +4,4 @@ scikit-learn
 pandas
 tqdm
 huggingface_hub
+pyarrow

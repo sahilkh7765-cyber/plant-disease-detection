@@ -25,8 +25,18 @@ def preprocess(pil_img):
     return get_transforms(train=False)(pil_img.convert("RGB")).unsqueeze(0)
 
 
+LOW_CONF_MESSAGE = "Low confidence: this may not be a supported leaf or crop."
+
+
+def is_low_confidence(top, threshold=config.LOW_CONF):
+    """top = predict() output. A heuristic warning only, not a real out-of-distribution detector."""
+    return top[0][1] < threshold
+
+
 def pretty(name):
     # "Tomato___Early_blight" -> "Tomato - Early blight"
+    if name == config.NEG_CLASS:
+        return config.NEG_PRETTY
     plant, _, disease = name.partition("___")
     return f"{plant.replace('_', ' ')} - {disease.replace('_', ' ')}".strip(" -")
 
@@ -47,8 +57,11 @@ def main():
     args = parser.parse_args()
 
     model, class_names, _ = load_model(args.ckpt)
-    for name, p in predict(model, class_names, Image.open(args.image)):
+    top = predict(model, class_names, Image.open(args.image))
+    for name, p in top:
         print(f"{p:6.2%}  {pretty(name)}")
+    if is_low_confidence(top):
+        print(LOW_CONF_MESSAGE)
 
 
 if __name__ == "__main__":

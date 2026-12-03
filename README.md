@@ -44,6 +44,8 @@ How these were measured:
 - **Training time:** wall-clock time for 5 epochs (train + validation) on an RTX 4070 Laptop GPU (8 GB), with the dataset already in the OS file cache.
   (The very first run was slower, 7.4 min for MobileNetV2, because images were read from disk for the first time. MobileNetV2 was rerun for a fair comparison and got identical accuracy.)
 
+**Build journal:** how this was built, including what went wrong: [docs/PROJECT_LOG.md](docs/PROJECT_LOG.md).
+
 Training curves and the confusion matrix for EfficientNet-B0: [history](docs/training_history_efficientnet.png),
 [confusion matrix](docs/confusion_matrix_efficientnet.png). Raw numbers: [docs/comparison.csv](docs/comparison.csv).
 

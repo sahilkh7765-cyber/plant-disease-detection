@@ -52,7 +52,8 @@ def main():
         assert names == class_names, "class lists differ between parquet files"
 
         pf = pq.ParquetFile(path)
-        for batch in tqdm(pf.iter_batches(batch_size=256), desc=fname, total=pf.metadata.num_row_groups):
+        n_batches = -(-pf.metadata.num_rows // 256)  # ceil division
+        for batch in tqdm(pf.iter_batches(batch_size=256), desc=fname, total=n_batches):
             rows = batch.to_pydict()
             for img_dict, label in zip(rows["image"], rows["label"]):
                 out_dir = DATA_DIR / class_names[label]

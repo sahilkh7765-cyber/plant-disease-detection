@@ -2,6 +2,8 @@
 
 Example: python -m src.evaluate --model mobilenet
 Compare: python -m src.evaluate --compare
+39-class run: python -m src.evaluate --model efficientnet --negatives
+Rejection:  python -m src.evaluate --rejection efficientnet_neg   then   --compare-neg
 """
 import argparse
 import json
@@ -11,12 +13,13 @@ import matplotlib
 import numpy as np
 import pandas as pd
 import torch
+from PIL import Image
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix, f1_score
 from tqdm import tqdm
 
 from src import config
-from src.dataset import get_loaders
-from src.predict import load_model
+from src.dataset import get_loaders, make_loader, make_negative_split, make_split
+from src.predict import load_model, predict, pretty
 from src.train import run_dir
 
 matplotlib.use("Agg")
@@ -71,13 +74,13 @@ def plot_confusion(cm, class_names, path):
     plt.close(fig)
 
 
-def evaluate(model_name, subset=None):
-    out_dir = run_dir(model_name, subset)
+def evaluate(model_name, subset=None, negatives=False):
+    out_dir = run_dir(model_name, subset, negatives)
     ckpt_path = out_dir / "best.pth"
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, class_names, _ = load_model(ckpt_path, device=device)
 
-    loaders, _ = get_loaders(subset=subset)
+    loaders, _ = get_loaders(subset=subset, negatives=negatives)
     y_true, y_pred = collect_predictions(model, loaders["test"], device)
 
     labels = list(range(len(class_names)))
@@ -126,20 +129,118 @@ def compare(subset=None):
     print(table)
 
 
+@torch.no_grad()
+def collect_probs(model, loader, device):
+    """Full-precision softmax outputs (thresholds are applied to these, as in the deployed app)."""
+    probs, labels = [], []
+    for x, y in tqdm(loader, desc="probs", leave=False):
+        probs.append(torch.softmax(model(x.to(device, non_blocking=True)).float(), dim=1).cpu())
+        labels.append(y)
+    return torch.cat(probs).numpy(), torch.cat(labels).numpy()
+
+
+def rejection_report(run_name):
+    """Leaf accuracy + rejection metrics for one run (old 38-class or new 39-class model).
+
+    - leaves: the original 8,146-image test split; a leaf predicted as "Not a leaf" counts as wrong
+    - negatives: the 500 held-out negatives, never used for training or validation
+    - "low confidence" = top-1 probability < config.LOW_CONF (what the app warns about)
+    """
+    out_dir = config.OUTPUT_DIR / run_name
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model, class_names, _ = load_model(out_dir / "best.pth", device=device)
+    neg_idx = class_names.index(config.NEG_CLASS) if config.NEG_CLASS in class_names else -1
+    n_leaf_classes = len(make_split()["class_names"])
+
+    leaf_items = [tuple(x) for x in make_split()["test"]]
+    neg_split = make_negative_split()
+    hold_items = [(str(config.NEG_DIR / p), neg_idx) for p, _ in neg_split["holdout"]]
+    hold_sources = np.array([s for _, s in neg_split["holdout"]])
+
+    p_leaf, y_leaf = collect_probs(model, make_loader(leaf_items, train=False), device)
+    p_neg, _ = collect_probs(model, make_loader(hold_items, train=False), device)
+    pred_leaf, conf_leaf = p_leaf.argmax(1), p_leaf.max(1)
+    pred_neg, conf_neg = p_neg.argmax(1), p_neg.max(1)
+
+    low = config.LOW_CONF
+    by_class = pred_neg == neg_idx
+    by_conf = conf_neg < low
+    report = {
+        "run": run_name,
+        "num_classes": len(class_names),
+        "leaf_test_images": int(len(y_leaf)),
+        "leaf_accuracy": float((pred_leaf == y_leaf).mean()),
+        "leaf_macro_f1": float(f1_score(y_leaf, pred_leaf, average="macro", labels=list(range(n_leaf_classes)),
+                                        zero_division=0)),
+        "leaf_false_reject_rate": float((pred_leaf == neg_idx).mean()),
+        "leaf_low_conf_rate": float((conf_leaf < low).mean()),
+        "leaf_flagged_rate": float(((pred_leaf == neg_idx) | (conf_leaf < low)).mean()),
+        "holdout_negatives": int(len(pred_neg)),
+        "neg_reject_by_class": float(by_class.mean()),
+        "neg_reject_by_low_conf": float(by_conf.mean()),
+        "neg_reject_either": float((by_class | by_conf).mean()),
+        "neg_confident_wrong": float((~by_class & ~by_conf).mean()),  # crop class with >= 0.70: the bad case
+        "per_source": {
+            s: {"n": int((hold_sources == s).sum()),
+                "reject_by_class": float(by_class[hold_sources == s].mean()),
+                "reject_either": float((by_class | by_conf)[hold_sources == s].mean())}
+            for s in sorted(set(hold_sources))
+        },
+        "photos": {},
+    }
+
+    # the two internet photos (local only, git-ignored)
+    cpu_model, _, _ = load_model(out_dir / "best.pth", device="cpu")
+    for path in sorted((config.ROOT / "test_images").glob("*.jpg")):
+        top = predict(cpu_model, class_names, Image.open(path), top_k=3)
+        report["photos"][path.name] = [(pretty(n), round(p, 4)) for n, p in top]
+
+    (out_dir / "rejection.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+    return report
+
+
+def compare_negatives(old_run="efficientnet", new_run="efficientnet_neg"):
+    old, new = (json.loads((config.OUTPUT_DIR / r / "rejection.json").read_text()) for r in (old_run, new_run))
+    pct = lambda v: f"{100 * v:.2f}%"  # noqa: E731
+    rows = [
+        ("Leaf test accuracy (8,146 images, 38 classes)", "leaf_accuracy", pct),
+        ("Leaf macro F1 (38 classes)", "leaf_macro_f1", lambda v: f"{v:.4f}"),
+        ("Leaves predicted 'Not a leaf' (false reject)", "leaf_false_reject_rate", pct),
+        (f"Leaves with top-1 < {config.LOW_CONF:.2f} (warning shown)", "leaf_low_conf_rate", pct),
+        ("Held-out negatives predicted 'Not a leaf'", "neg_reject_by_class", pct),
+        (f"Held-out negatives with top-1 < {config.LOW_CONF:.2f}", "neg_reject_by_low_conf", pct),
+        ("Held-out negatives rejected or warned (either)", "neg_reject_either", pct),
+        (f"Held-out negatives confidently called a crop (>= {config.LOW_CONF:.2f})", "neg_confident_wrong", pct),
+    ]
+    lines = ["| Metric | Old (38 classes) | New (39 classes) |", "|---|---|---|"]
+    lines += [f"| {label} | {fmt(old[k])} | {fmt(new[k])} |" for label, k, fmt in rows]
+    table = "\n".join(lines)
+    (config.OUTPUT_DIR / "comparison_negatives.md").write_text(table + "\n")
+    print(table)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", choices=config.MODEL_NAMES)
     parser.add_argument("--subset", type=int, default=None)
+    parser.add_argument("--negatives", action="store_true", help="evaluate the 39-class run")
     parser.add_argument("--compare", action="store_true")
+    parser.add_argument("--rejection", metavar="RUN", help="rejection metrics for outputs/RUN, e.g. efficientnet_neg")
+    parser.add_argument("--compare-neg", action="store_true", help="old vs new rejection table")
     args = parser.parse_args()
 
     torch.manual_seed(config.SEED)
     if args.compare:
         compare(args.subset)
+    elif args.compare_neg:
+        compare_negatives()
+    elif args.rejection:
+        rejection_report(args.rejection)
     elif args.model:
-        evaluate(args.model, args.subset)
+        evaluate(args.model, args.subset, args.negatives)
     else:
-        parser.error("give --model NAME or --compare")
+        parser.error("give --model NAME, --rejection RUN, --compare or --compare-neg")
 
 
 if __name__ == "__main__":

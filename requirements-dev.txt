@@ -1,0 +1,6 @@
+-r requirements.txt
+pytest
+scikit-learn
+pandas
+tqdm
+huggingface_hub

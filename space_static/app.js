@@ -5,6 +5,10 @@ const RESIZE = 256;
 const SIZE = 224;
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
+const NEG_CLASS = "Not_a_leaf"; // 39th class, see src/config.py
+const LOW_CONF = 0.7; // same threshold as the Python app
+// bump when the model changes, so browsers don't keep using a cached old model.onnx
+const MODEL_VERSION = "39cls-v1";
 
 let session = null;
 let classNames = [];
@@ -13,6 +17,7 @@ const $ = (id) => document.getElementById(id);
 
 function pretty(name) {
   // "Tomato___Early_blight" -> "Tomato - Early blight"
+  if (name === NEG_CLASS) return "Not a leaf / unsupported";
   const [plant, disease = ""] = name.split("___");
   return `${plant.replaceAll("_", " ")} - ${disease.replaceAll("_", " ")}`.trim();
 }
@@ -59,8 +64,15 @@ async function classify(img) {
     .slice(0, 3);
 }
 
+function warningFor(top) {
+  if (top[0].name === NEG_CLASS) return "This doesn't look like one of the 38 supported leaf classes.";
+  if (top[0].p < LOW_CONF) return "Low confidence: this may not be a supported leaf or crop.";
+  return "";
+}
+
 function showResults(top) {
-  $("results").innerHTML = top
+  const warning = warningFor(top);
+  $("results").innerHTML = (warning ? `<p class="warning">⚠️ ${warning}</p>` : "") + top
     .map(({ name, p }) => `
       <div class="row">
         <div class="name"><span>${pretty(name)}</span><strong>${(p * 100).toFixed(1)}%</strong></div>
@@ -131,8 +143,8 @@ async function runTestMode(src) {
 async function init() {
   setupUI();
   try {
-    classNames = await (await fetch("class_names.json")).json();
-    session = await ort.InferenceSession.create("model.onnx", { executionProviders: ["wasm"] });
+    classNames = await (await fetch(`class_names.json?v=${MODEL_VERSION}`)).json();
+    session = await ort.InferenceSession.create(`model.onnx?v=${MODEL_VERSION}`, { executionProviders: ["wasm"] });
     setStatus("Model ready. Upload a leaf image or click an example.");
     const test = new URLSearchParams(location.search).get("test");
     if (test) await runTestMode(test);

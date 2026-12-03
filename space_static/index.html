@@ -25,6 +25,8 @@
     .bar { height: 10px; background: #e8ede8; border-radius: 5px; overflow: hidden; }
     .bar span { display: block; height: 100%; background: var(--green); }
     #status { color: var(--muted); font-size: .9rem; min-height: 1.2em; }
+    .warning { margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; background: #fff4e0; border: 1px solid #f0c36d;
+               color: #6b4a00; font-size: .92rem; }
     .examples { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
     .examples img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 2px solid transparent; }
     .examples img:hover { border-color: var(--green); }
@@ -34,7 +36,7 @@
 <body>
 <main>
   <h1>🌿 Plant leaf disease detection</h1>
-  <p class="sub">EfficientNet-B0 trained on PlantVillage (38 classes, 14 crops). Runs entirely in your browser, and your image is never uploaded.</p>
+  <p class="sub">EfficientNet-B0 trained on PlantVillage (38 classes, 14 crops) plus a "Not a leaf / unsupported" class. Runs entirely in your browser, and your image is never uploaded.</p>
 
   <div class="grid">
     <div class="card">
@@ -59,7 +61,8 @@
   <p class="note">
     <strong>Limitations:</strong> PlantVillage images are lab photos of single leaves on plain backgrounds.
     Real field photos, other crops and diseases outside the 38 classes will often be classified wrongly.
-    The model always picks one of its 38 classes. This is a student project, not a diagnostic tool.
+    The "Not a leaf" class and the low-confidence warning catch some unrelated images, but not all: a confident
+    wrong answer is still possible. This is a student project, not a diagnostic tool.
     The full app with Grad-CAM heatmaps runs locally. See the
     <a href="https://github.com/sahilkh7765-cyber/plant-disease-detection">GitHub repo</a>.
   </p>
@@ -67,6 +70,6 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=39cls-v1"></script>
 </body>
 </html>

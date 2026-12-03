@@ -34,9 +34,14 @@ def collect_predictions(model, loader, device):
     return torch.cat(labels).numpy(), torch.cat(preds).numpy()
 
 
+CPU_THREADS = 2  # same as the free Hugging Face CPU Space (2 vCPU)
+
+
 @torch.no_grad()
 def cpu_latency_ms(model, n_warmup=10, n_runs=100):
     """Median single-image latency on CPU, which is what the HF Space will run on."""
+    # pin threads explicitly: torch's default can change after CUDA/DataLoader use
+    torch.set_num_threads(CPU_THREADS)
     model = model.to("cpu").eval()
     x = torch.randn(1, 3, config.IMG_SIZE, config.IMG_SIZE)
     for _ in range(n_warmup):
@@ -89,6 +94,7 @@ def evaluate(model_name, subset=None):
         "macro_f1": f1_score(y_true, y_pred, average="macro", labels=labels, zero_division=0),
         "size_mb": ckpt_path.stat().st_size / 1024**2,
         "cpu_ms_per_image": cpu_latency_ms(model),
+        "cpu_threads": CPU_THREADS,
         "train_time_min": train_meta["train_time_sec"] / 60,
         "epochs": train_meta["epochs"],
     }
@@ -109,7 +115,8 @@ def compare(subset=None):
     df.to_csv(config.OUTPUT_DIR / "comparison.csv", index=False)
 
     # markdown table to paste into the README
-    lines = ["| Model | Test accuracy | Macro F1 | Size (MB) | CPU ms / image | Training time (min) |",
+    lines = [f"| Model | Test accuracy | Macro F1 | Size (MB) | CPU ms / image ({CPU_THREADS} threads) "
+             "| Training time (min) |",
              "|---|---|---|---|---|---|"]
     for r in rows:
         lines.append(f"| {r['model']} | {r['accuracy']:.4f} | {r['macro_f1']:.4f} | {r['size_mb']:.1f} | "

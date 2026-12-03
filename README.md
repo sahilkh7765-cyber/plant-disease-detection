@@ -1,24 +1,16 @@
----
-title: Plant Disease Detection
-emoji: 🌿
-colorFrom: green
-colorTo: yellow
-sdk: gradio
-sdk_version: 6.33.0
-python_version: "3.12"
-app_file: app.py
-pinned: false
----
-
 # Plant Leaf Disease Detection
 
 Classifies a photo of a plant leaf into one of **38 PlantVillage classes** (14 crops, healthy + 26 diseases)
 using transfer learning. The app shows the top-3 predictions and a **Grad-CAM heatmap**, which shows the image
 regions the model relied on.
 
-- **Live demo:** _Hugging Face Space link, added after deployment_
+- **Live demo (in-browser, static):** https://huggingface.co/spaces/sahilkh7765-cyber/plant-disease-detection.
+  The model is exported to ONNX and runs **in your browser** with onnxruntime-web. It shows the top-3 predictions only, with no Grad-CAM,
+  and no server is involved, so images aren't uploaded anywhere.
+- **Full app with Grad-CAM:** the Gradio app (`app.py`) runs locally or via Docker (see below). It isn't hosted,
+  because Gradio/Docker Spaces on Hugging Face need a paid plan.
 - **Best model:** EfficientNet-B0, **99.69% test accuracy / 0.9947 macro F1** on a held-out PlantVillage test split (8,146 images)
-- Stack: PyTorch, torchvision, Gradio, Docker
+- Stack: PyTorch, torchvision, Gradio, ONNX / onnxruntime-web, Docker
 
 ![Grad-CAM examples](docs/gradcam_examples.png)
 *Top: test images (never seen during training). Bottom: Grad-CAM of the predicted class. Red = most important.*
@@ -48,6 +40,18 @@ How these were measured:
 
 Training curves and the confusion matrix for EfficientNet-B0: [history](docs/training_history_efficientnet.png),
 [confusion matrix](docs/confusion_matrix_efficientnet.png). Raw numbers: [docs/comparison.csv](docs/comparison.csv).
+
+### ONNX / browser version
+
+`scripts/export_onnx.py` exports the EfficientNet-B0 checkpoint to ONNX (opset 17, fixed input 1×3×224×224,
+normalisation done in JavaScript). The file is 15.5 MB. Checks I ran:
+- **ONNX Runtime vs PyTorch** on the same 5 preprocessed test images (5 different classes): same top-1 for all 5,
+  max absolute difference **1.96e-05** in logits and **3.93e-06** in probabilities.
+- **Browser vs PyTorch**: the actual web page, run in headless Chrome on the 3 bundled examples (256×256 images), gave the same top-3 order, with a max
+  probability difference of 2.4e-07.
+- **Known difference:** for images that need real downscaling, the browser canvas resamples differently from PIL.
+  On one test image (640×480), the top-3 classes and order were the same, but the top confidence was 98.8% in the browser vs 99.8% in
+  PyTorch. Expect small confidence differences between the browser demo and the Python app.
 
 ## Analysis
 
@@ -97,8 +101,10 @@ src/
 scripts/
   download_data.py   downloads PlantVillage from Hugging Face (no login needed)
   make_examples.py   example images + Grad-CAM figure
-  deploy_space.ps1   upload the app to a Hugging Face Space
-app.py           Gradio app (top-3 + Grad-CAM)
+  export_onnx.py     export to ONNX + parity check against PyTorch
+  deploy_space.ps1   upload space_static/ to a free static Hugging Face Space
+space_static/    in-browser demo: index.html, app.js, model.onnx, class_names.json, Space README
+app.py           Gradio app (top-3 + Grad-CAM), local / Docker
 tests/           pytest: model loads, output shape, probabilities sum to 1, Grad-CAM shape
 models/best_model.pth   deployed EfficientNet-B0 checkpoint (16 MB)
 ```
@@ -138,7 +144,16 @@ python -m src.predict examples\tomato_0.jpg
 python -m src.gradcam examples\tomato_0.jpg --out cam.png
 ```
 
-### Docker (CPU)
+### Browser demo (ONNX)
+
+```powershell
+pip install onnx onnxruntime
+python scripts/export_onnx.py                          # writes space_static/model.onnx + class_names.json
+python -m http.server 8000 --directory space_static    # open http://localhost:8000
+.\scripts\deploy_space.ps1 -User <your-hf-username>    # after logging in yourself with: hf auth login
+```
+
+### Docker (CPU, full Gradio app with Grad-CAM)
 
 ```powershell
 docker build -t plant-disease .

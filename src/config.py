@@ -24,3 +24,12 @@ WEIGHT_DECAY = 1e-4
 EPOCHS = 5
 
 MODEL_NAMES = ["mobilenet", "resnet18", "efficientnet"]
+
+# 39th class: "Not a leaf / unsupported" (non-leaf images and leaves of unsupported plants)
+NEG_DIR = ROOT / "data" / "negatives"
+NEG_CLASS = "Not_a_leaf"  # appended last, so the 38 crop labels keep indices 0-37
+NEG_PRETTY = "Not a leaf / unsupported"
+NEG_SPLIT_FILE = OUTPUT_DIR / "split_negatives.json"
+NEG_HOLDOUT = 500  # never used for training or validation
+NEG_CAP_FACTOR = 3  # negatives capped at 3x the average leaf class size
+LOW_CONF = 0.70  # below this top-1 probability the app shows a warning

@@ -44,11 +44,16 @@ def check_against_pytorch(model, class_names, path):
             seen.add(label)
         if len(picks) == N_CHECK:
             break
+    picks = [config.DATA_DIR / p for p in picks]
+    # also check 2 held-out negatives when the 39-class model is exported
+    if config.NEG_CLASS in class_names and config.NEG_SPLIT_FILE.exists():
+        hold = json.loads(config.NEG_SPLIT_FILE.read_text())["holdout"]
+        picks += [config.NEG_DIR / hold[0][0], config.NEG_DIR / hold[-1][0]]
 
     sess = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
     max_logit_diff, max_prob_diff, agree = 0.0, 0.0, 0
-    for rel in picks:
-        x = preprocess(Image.open(config.DATA_DIR / rel))
+    for path in picks:
+        x = preprocess(Image.open(path))
         with torch.no_grad():
             pt = model(x).numpy()[0]
         ox = sess.run(["logits"], {"input": x.numpy()})[0][0]
@@ -56,10 +61,11 @@ def check_against_pytorch(model, class_names, path):
         max_logit_diff = max(max_logit_diff, float(np.abs(pt - ox).max()))
         max_prob_diff = max(max_prob_diff, float(np.abs(pt_p - ox_p).max()))
         agree += int(pt.argmax() == ox.argmax())
-        print(f"{rel:60s} pytorch: {class_names[pt.argmax()]:40s} onnx: {class_names[ox.argmax()]}")
+        name = f"{path.parent.name}/{path.name}"
+        print(f"{name:60s} pytorch: {class_names[pt.argmax()]:40s} onnx: {class_names[ox.argmax()]}")
     print(f"\nTop-1 agreement: {agree}/{len(picks)}")
     print(f"Max abs difference  logits: {max_logit_diff:.2e}   probabilities: {max_prob_diff:.2e}")
-    return max_logit_diff, max_prob_diff, agree
+    return max_logit_diff, max_prob_diff, agree, len(picks)
 
 
 def softmax(z):
@@ -75,8 +81,8 @@ def main():
     (OUT_DIR / "class_names.json").write_text(json.dumps(class_names, indent=1))
     print(f"ONNX size: {ONNX_PATH.stat().st_size / 1024**2:.1f} MB")
 
-    logit_diff, _, agree = check_against_pytorch(model, class_names, ONNX_PATH)
-    if agree != N_CHECK or logit_diff > 1e-3:
+    logit_diff, _, agree, n = check_against_pytorch(model, class_names, ONNX_PATH)
+    if agree != n or logit_diff > 1e-3:
         sys.exit("ONNX output does not match PyTorch closely enough")
 
 

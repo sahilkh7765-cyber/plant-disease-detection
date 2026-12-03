@@ -52,7 +52,7 @@ def cpu_latency_ms(model, n_warmup=10, n_runs=100):
 def plot_confusion(cm, class_names, path):
     fig, ax = plt.subplots(figsize=(14, 12))
     # row-normalise so small classes are readable
-    cm_norm = cm / cm.sum(axis=1, keepdims=True)
+    cm_norm = cm / np.maximum(cm.sum(axis=1, keepdims=True), 1)  # avoid 0/0 for empty classes
     ax.imshow(cm_norm, cmap="Blues", vmin=0, vmax=1)
     ax.set_xticks(range(len(class_names)))
     ax.set_yticks(range(len(class_names)))

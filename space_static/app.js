@@ -1,4 +1,4 @@
-// In-browser inference with onnxruntime-web.
+// In-browser inference with onnxruntime-web, two models (A: 38 classes, B: 39 with "Not a leaf").
 // Preprocessing mirrors the PyTorch eval transform: resize short side to 256, center-crop 224, ImageNet normalise.
 
 const RESIZE = 256;
@@ -7,11 +7,15 @@ const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
 const NEG_CLASS = "Not_a_leaf"; // 39th class, see src/config.py
 const LOW_CONF = 0.7; // same threshold as the Python app
-// bump when the model changes, so browsers don't keep using a cached old model.onnx
-const MODEL_VERSION = "39cls-v1";
+// bump when a model changes, so browsers don't keep using a cached old .onnx file
+const MODEL_VERSION = "2models-v1";
 
-let session = null;
-let classNames = [];
+const MODELS = {
+  A: { label: "Model A: 38 classes", onnx: "model_38.onnx", classes: "class_names_38.json" },
+  B: { label: "Model B: 39 classes (rejects non-leaves)", onnx: "model_39.onnx", classes: "class_names_39.json" },
+};
+const loaded = {}; // key -> Promise<{ session, classNames }>, loaded lazily on first use
+let currentSrc = null;
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,6 +24,19 @@ function pretty(name) {
   if (name === NEG_CLASS) return "Not a leaf / unsupported";
   const [plant, disease = ""] = name.split("___");
   return `${plant.replaceAll("_", " ")} - ${disease.replaceAll("_", " ")}`.trim();
+}
+
+function loadModel(key) {
+  if (!loaded[key]) {
+    const m = MODELS[key];
+    loaded[key] = (async () => {
+      const classNames = await (await fetch(`${m.classes}?v=${MODEL_VERSION}`)).json();
+      const session = await ort.InferenceSession.create(`${m.onnx}?v=${MODEL_VERSION}`, { executionProviders: ["wasm"] });
+      return { session, classNames };
+    })();
+    loaded[key].catch(() => delete loaded[key]); // allow a retry after a failed download
+  }
+  return loaded[key];
 }
 
 function toTensor(img) {
@@ -55,7 +72,8 @@ function softmax(logits) {
   return exps.map((v) => v / sum);
 }
 
-async function classify(img) {
+async function classify(key, img) {
+  const { session, classNames } = await loadModel(key);
   const output = await session.run({ input: toTensor(img) });
   const probs = softmax(Array.from(output.logits.data));
   return probs
@@ -65,14 +83,14 @@ async function classify(img) {
 }
 
 function warningFor(top) {
-  if (top[0].name === NEG_CLASS) return "This doesn't look like one of the 38 supported leaf classes.";
+  if (top[0].name === NEG_CLASS) return "Not a leaf / unsupported: this doesn't look like one of the 38 supported leaf classes.";
   if (top[0].p < LOW_CONF) return "Low confidence: this may not be a supported leaf or crop.";
   return "";
 }
 
-function showResults(top) {
+function resultsHTML(top) {
   const warning = warningFor(top);
-  $("results").innerHTML = (warning ? `<p class="warning">⚠️ ${warning}</p>` : "") + top
+  return (warning ? `<p class="warning">⚠️ ${warning}</p>` : "") + top
     .map(({ name, p }) => `
       <div class="row">
         <div class="name"><span>${pretty(name)}</span><strong>${(p * 100).toFixed(1)}%</strong></div>
@@ -81,14 +99,25 @@ function showResults(top) {
     .join("");
 }
 
+function selectedKeys() {
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+  return mode === "both" ? ["A", "B"] : [mode];
+}
+
+// show one results card per selected model
+function layoutPanels(keys) {
+  for (const key of Object.keys(MODELS)) $(`panel-${key}`).hidden = !keys.includes(key);
+  $("results-grid").classList.toggle("two", keys.length === 2);
+}
+
+function setStatus(keys, text) {
+  for (const key of keys) $(`results-${key}`).innerHTML = `<p class="status">${text}</p>`;
+}
+
 function showPreview(src) {
   $("preview").src = src;
   $("preview").hidden = false;
   $("placeholder").hidden = true;
-}
-
-function setStatus(text) {
-  $("results").innerHTML = `<p id="status">${text}</p>`;
 }
 
 function loadImage(src) {
@@ -100,16 +129,28 @@ function loadImage(src) {
   });
 }
 
-async function handleSource(src) {
-  if (!session) return;
+async function analyse(src) {
+  const keys = selectedKeys();
+  layoutPanels(keys);
+  if (!src) return {};
+  const out = {};
   try {
     const img = await loadImage(src);
     showPreview(src);
-    setStatus("Analysing…");
-    showResults(await classify(img));
+    setStatus(keys, "Analysing…");
+    for (const key of keys) {
+      out[key] = await classify(key, img);
+      $(`results-${key}`).innerHTML = resultsHTML(out[key]);
+    }
   } catch (err) {
-    setStatus(err.message);
+    setStatus(keys, err.message);
   }
+  return out;
+}
+
+function handleSource(src) {
+  currentSrc = src;
+  analyse(src);
 }
 
 function handleFile(file) {
@@ -129,27 +170,33 @@ function setupUI() {
   for (const ex of $("examples").querySelectorAll("img")) {
     ex.addEventListener("click", () => handleSource(ex.src));
   }
+  // switching model re-runs the current image
+  for (const radio of document.querySelectorAll('input[name="mode"]')) {
+    radio.addEventListener("change", () => analyse(currentSrc));
+  }
 }
 
-// ?test=<image url> runs one prediction and writes JSON to the page (used for headless testing)
-async function runTestMode(src) {
-  const img = await loadImage(src);
-  showPreview(src);
-  const top = await classify(img);
-  $("test-output").textContent = JSON.stringify(top); // stays hidden, read via --dump-dom
-  showResults(top);
+// ?test=<image url>&model=A|B|both runs the prediction and writes JSON to the page (used for headless testing)
+async function runTestMode(src, mode) {
+  const radio = document.querySelector(`input[name="mode"][value="${mode}"]`);
+  if (radio) radio.checked = true;
+  currentSrc = src;
+  const out = await analyse(src);
+  $("test-output").textContent = JSON.stringify(out); // stays hidden, read via --dump-dom
 }
 
 async function init() {
   setupUI();
+  const keys = selectedKeys();
+  layoutPanels(keys);
   try {
-    classNames = await (await fetch(`class_names.json?v=${MODEL_VERSION}`)).json();
-    session = await ort.InferenceSession.create(`model.onnx?v=${MODEL_VERSION}`, { executionProviders: ["wasm"] });
-    setStatus("Model ready. Upload a leaf image or click an example.");
-    const test = new URLSearchParams(location.search).get("test");
-    if (test) await runTestMode(test);
+    setStatus(keys, "Loading model…");
+    await Promise.all(keys.map(loadModel));
+    setStatus(keys, "Model ready. Upload a leaf image or click an example.");
+    const params = new URLSearchParams(location.search);
+    if (params.get("test")) await runTestMode(params.get("test"), params.get("model") || "both");
   } catch (err) {
-    setStatus(`Failed to load the model: ${err.message}`);
+    setStatus(keys, `Failed to load the model: ${err.message}`);
     $("test-output").textContent = `ERROR: ${err.message}`;
   }
 }

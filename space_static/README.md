@@ -10,8 +10,14 @@ pinned: false
 
 # Plant leaf disease detection (in-browser demo)
 
-EfficientNet-B0 trained on PlantVillage (38 classes) plus a 39th "Not a leaf / unsupported" class, exported to ONNX
-and run in the browser with [onnxruntime-web](https://onnxruntime.ai/). No server, so the image never leaves your device.
+Two EfficientNet-B0 models trained on PlantVillage, exported to ONNX and run in the browser with
+[onnxruntime-web](https://onnxruntime.ai/). No server, so the image never leaves your device.
+
+- **Model A:** 38 classes. Always names a crop disease.
+- **Model B:** 39 classes. Adds "Not a leaf / unsupported". Rejects most non-leaf images, but also rejects many real
+  field photos of supported crops (6 of 7 in a small informal test).
+- **Compare both:** top-3 of each model side by side.
+
 A warning is shown when the top prediction is below 70% confidence.
 
 This static version shows the top-3 predictions only. The full Gradio app with Grad-CAM heatmaps, the training code,

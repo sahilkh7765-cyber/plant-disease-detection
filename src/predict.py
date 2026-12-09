@@ -33,6 +33,32 @@ def is_low_confidence(top, threshold=config.LOW_CONF):
     return top[0][1] < threshold
 
 
+REJECT_MESSAGE = f"{config.NEG_PRETTY}: this doesn't look like one of the 38 supported leaf classes."
+
+
+def warning_text(top):
+    """Plain-text warning for a predict() result ("" if none). Shared by the app and the field test."""
+    if top[0][0] == config.NEG_CLASS:
+        return REJECT_MESSAGE
+    if is_low_confidence(top):
+        return LOW_CONF_MESSAGE
+    return ""
+
+
+def load_all_models(device="cpu"):
+    """{key: (model, class_names, model_name)} for every checkpoint in config.MODELS."""
+    return {key: load_model(path, device) for key, (_, path) in config.MODELS.items()}
+
+
+def compare_models(models, pil_img, top_k=3):
+    """Runs each loaded model on the same image -> {key: {"top": [(name, p), ...], "warning": str}}."""
+    out = {}
+    for key, (model, class_names, _) in models.items():
+        top = predict(model, class_names, pil_img, top_k=top_k)
+        out[key] = {"top": top, "warning": warning_text(top)}
+    return out
+
+
 def pretty(name):
     # "Tomato___Early_blight" -> "Tomato - Early blight"
     if name == config.NEG_CLASS:

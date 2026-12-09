@@ -10,9 +10,12 @@ when the top prediction is below 70% confidence.
   and no server is involved, so images aren't uploaded anywhere.
 - **Full app with Grad-CAM:** the Gradio app (`app.py`) runs locally or via Docker (see below). It isn't hosted,
   because Gradio/Docker Spaces on Hugging Face need a paid plan.
-- **Deployed model:** EfficientNet-B0 with 39 classes: **99.55% accuracy / 0.9921 macro F1** on the 8,146 held-out
-  PlantVillage test leaves, and **99.2% of 500 held-out non-leaf/unsupported images rejected** (see
-  [the 39th class](#39th-class-not-a-leaf--unsupported)). The original 38-class model scored 99.69% / 0.9947 on the leaves.
+- **Two deployed models, side by side** (both EfficientNet-B0; pick one or "Compare both" in the app and the browser demo):
+  - **Model A** (38 classes, `models/model_38.pth`): **99.69% accuracy / 0.9947 macro F1** on the 8,146 held-out
+    PlantVillage test leaves. Always names a crop disease, even for a car.
+  - **Model B** (39 classes, `models/model_39.pth`): **99.55% / 0.9921** on the same leaves, and **99.2% of 500 held-out
+    non-leaf/unsupported images rejected**, but it also rejected 6 of 7 real field photos of supported crops.
+    See [Two models and what went wrong](#two-models-and-what-went-wrong).
 - Stack: PyTorch, torchvision, Gradio, ONNX / onnxruntime-web, Docker
 
 ![Grad-CAM examples](docs/gradcam_examples.png)
@@ -120,6 +123,61 @@ model's 32.6% shows.
 difference **1.81e-05** (logits) / **6.56e-07** (probabilities). I checked the browser demo locally in headless Chrome (examples, the
 two photos and the coleus leaf, including the warning) and checked the live Space files byte-for-byte against the local ones.
 
+## Two models and what went wrong
+
+I kept both EfficientNet-B0 checkpoints and ship them together, because neither one is clearly better. Each fixes a different
+failure, and the comparison is the most honest summary of what I learned.
+
+**Why Model B was built.** Model A (38 classes) always picks a crop disease. On 500 held-out unrelated images, **32.6% were confidently
+(≥ 0.70) called a crop disease**, and a red sports car came out as *Tomato healthy* at 62.3%.
+
+**What it fixed.** With the extra "Not a leaf / unsupported" class, confident wrong answers on those held-out unrelated images
+dropped from **32.6% to 0.6%** (3 of 500), with no PlantVillage test leaf rejected (0 of 8,146). Details are in the section above.
+
+**What it broke.** Real photos of *supported* crops taken outside the lab are now mostly rejected as "Not a leaf". To check this,
+I ran both models on a **small informal field-photo test**: 7 web photos of supported crops plus 1 non-leaf photo (the sports car).
+Five crop photos came from university extension pages (Cornell, UMD, NC State), picked as the first reasonable leaf photo on
+each page before running any model. The other two (grape black rot, potato early blight in a field) I added by hand. They are copyrighted, so they are kept only on my machine
+(`test_images/` is git-ignored) and are **not** in this repo. True labels come from the filenames. `python scripts/field_test.py`
+writes `outputs/field_test.csv`.
+
+**This is not a benchmark:** one photo per class, chosen by availability, n = 8. The numbers only show the pattern.
+
+| Field photo (true label) | Model A top-1 | Model B top-1 |
+|---|---|---|
+| Apple scab (leaf on tree) | ❌ Apple healthy 87.5% | 🚫 Not a leaf 98.0% |
+| Grape black rot (leaf on vine) | ✅ Grape black rot 80.1% | 🚫 Not a leaf 100.0% |
+| Pepper bacterial spot (leaf on plant) | ✅ Pepper bacterial spot 27.2% ⚠️ | 🚫 Not a leaf 93.1% |
+| Potato early blight (field) | ✅ Potato early blight 54.6% ⚠️ | 🚫 Not a leaf 100.0% |
+| Potato late blight (detached leaf on blue cloth) | ❌ Pepper healthy 17.2% ⚠️ | 🚫 Not a leaf 99.9% |
+| Strawberry leaf scorch (tray of plants) | ✅ Strawberry leaf scorch 42.6% ⚠️ | 🚫 Not a leaf 99.2% |
+| Tomato Septoria leaf spot (single leaf, white background) | ❌ Tomato early blight 93.4% | ❌ Grape black rot 91.5% |
+| Sports car (not a leaf) | ❌ Tomato healthy 62.3% ⚠️ | ✅ Not a leaf 100.0% |
+
+✅ correct · ❌ wrong · 🚫 rejected as "Not a leaf" · ⚠️ top-1 below 0.70, so the app shows a low-confidence warning. PyTorch numbers;
+the browser demo can differ by a few points because it resizes differently.
+
+**Counts (n = 7 crop photos):** Model A correct **4**, wrong 3 (3 of the 4 correct ones were below 0.70 confidence).
+Model B correct **0**, rejected **6**, wrong 1. **Non-leaf photo (n = 1):** Model B rejected it; Model A named a disease (with the warning).
+
+**Likely cause (a hypothesis, not proven).** All 38 crop classes come from PlantVillage lab photos: one detached leaf, centred,
+on a plain background. Every training example of "Not a leaf" came from somewhere else. So the cheapest feature for the network
+is probably *"doesn't look like a PlantVillage lab photo"* rather than *"not one of the supported leaves"*. Two observations fit this:
+- **What gets rejected:** every photo with a natural background (leaf on the plant, field, tray of plants, blue cloth) was rejected.
+- **What doesn't:** the one photo that looks most like PlantVillage (a single leaf on a plain white surface) was **not** rejected,
+  but was confidently mislabelled.
+
+With 7 photos I can't separate this from other explanations (lighting, camera, image size). Testing it would need a proper field set and
+the experiments below.
+
+**What I'd do next:**
+- **Train on real field photos of the 14 crops.** Datasets such as PlantDoc have field images of several of these crops. First check the
+  licence and how its classes map to the 38 PlantVillage ones (not all overlap), and keep a field test set that is never trained on.
+- **Background-augmentation experiments.** Paste PlantVillage leaves onto random natural backgrounds, so that "plain background"
+  stops being a shortcut for the crop classes. Then check whether field-photo rejection drops while unrelated images are still rejected.
+- **Grouped splits.** Split by physical leaf (and by source for the negatives) instead of by image, so near-duplicates can't sit in
+  both train and test and inflate the scores.
+
 ## Analysis
 
 - **All three models reach >99% test accuracy in 5 epochs.** PlantVillage is a relatively easy benchmark: one leaf per
@@ -143,9 +201,10 @@ two photos and the coleus leaf, including the warning) and checked the live Spac
 
 - **Lab images ≠ field images.** PlantVillage photos were taken in controlled conditions: a single detached leaf on a uniform
   background. The original PlantVillage paper (Mohanty et al., 2016) reported that accuracy fell to about 31% when their
-  model was tested on images from other sources (cluttered backgrounds, several leaves, shadows, different cameras). **I have no field-photo
-  test set, so the >99% figures only apply to PlantVillage-style images.** With the 39-class model, a field photo of a
-  *supported* crop may now be rejected as "Not a leaf": the one field photo I tried was rejected at 99.99%.
+  model was tested on images from other sources (cluttered backgrounds, several leaves, shadows, different cameras). **I have no proper
+  field-photo test set, so the >99% figures only apply to PlantVillage-style images.** In a small informal test (7 web photos
+  of supported crops), Model B rejected 6 as "Not a leaf", and Model A got 4 right, mostly with low confidence
+  (see [Two models and what went wrong](#two-models-and-what-went-wrong)).
 - **Possible optimistic bias in the split.** PlantVillage often has several photos of the same physical leaf.
   I used a random stratified split (as specified), not a split grouped by leaf, so near-duplicate images of one leaf can end up in both train and
   test. This likely inflates test accuracy somewhat.
@@ -172,17 +231,20 @@ src/
   evaluate.py    test accuracy, macro F1, confusion matrix, size, CPU latency, --compare table,
                  --rejection / --compare-neg for the "Not a leaf" metrics
   gradcam.py     Grad-CAM with hooks (no extra library)
-  predict.py     load checkpoint + top-k prediction (also a CLI)
+  predict.py     load checkpoint + top-k prediction (also a CLI), warning text, compare_models() for A vs B
 scripts/
   download_data.py   downloads PlantVillage from Hugging Face (no login needed)
   download_negatives.py  builds data/negatives/ for the "Not a leaf" class (COCO, DTD, Flowers-102, Folio, Swedish Leaf)
   make_examples.py   example images + Grad-CAM figure
-  export_onnx.py     export to ONNX + parity check against PyTorch
+  export_onnx.py     export both models to ONNX + parity check against PyTorch
+  field_test.py      informal field-photo test of both models -> outputs/field_test.csv (photos not in the repo)
   deploy_space.ps1   upload space_static/ to a free static Hugging Face Space
-space_static/    in-browser demo: index.html, app.js, model.onnx, class_names.json, Space README
-app.py           Gradio app (top-3 + Grad-CAM), local / Docker
-tests/           pytest: model loads, output shape (39), probabilities sum to 1, Grad-CAM, warning, negative split, ONNX
-models/best_model.pth   deployed 39-class EfficientNet-B0 checkpoint (16 MB)
+space_static/    in-browser demo: index.html, app.js, model_38.onnx / model_39.onnx, class_names_38/39.json, Space README
+app.py           Gradio app: Model A, Model B or Compare both (top-3 + Grad-CAM for each), local / Docker
+tests/           pytest: model loads, output shape, probabilities sum to 1, Grad-CAM, warnings, negative split, ONNX,
+                 both shipped checkpoints (38 / 39 classes) and compare_models()
+models/model_38.pth   Model A: 38-class EfficientNet-B0 checkpoint (16 MB)
+models/model_39.pth   Model B: 39-class EfficientNet-B0 checkpoint (16 MB)
 ```
 
 ## How to reproduce
@@ -217,6 +279,7 @@ python -m src.evaluate --model efficientnet --negatives
 python -m src.evaluate --rejection efficientnet        # old model: leaf + rejection metrics
 python -m src.evaluate --rejection efficientnet_neg    # new model
 python -m src.evaluate --compare-neg                   # writes outputs/comparison_negatives.md
+python scripts/field_test.py                           # both models on your own photos in test_images/ (e.g. apple_scab_1.jpg)
 
 pytest
 python app.py                            # http://localhost:7860
@@ -225,7 +288,8 @@ python app.py                            # http://localhost:7860
 Single image from the command line:
 
 ```powershell
-python -m src.predict examples\tomato_0.jpg
+python -m src.predict examples\tomato_0.jpg                            # Model B (default)
+python -m src.predict examples\tomato_0.jpg --ckpt models\model_38.pth  # Model A
 python -m src.gradcam examples\tomato_0.jpg --out cam.png
 ```
 
@@ -233,7 +297,7 @@ python -m src.gradcam examples\tomato_0.jpg --out cam.png
 
 ```powershell
 pip install onnx onnxruntime
-python scripts/export_onnx.py                          # writes space_static/model.onnx + class_names.json
+python scripts/export_onnx.py                          # writes space_static/model_38.onnx, model_39.onnx + class lists
 python -m http.server 8000 --directory space_static    # open http://localhost:8000
 .\scripts\deploy_space.ps1 -User <your-hf-username>    # after logging in yourself with: hf auth login
 ```

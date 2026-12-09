@@ -264,3 +264,36 @@ was from epoch 4 (val 99.49%).
   real field photo was. The held-out negatives come from the same sources as the training ones, so 99.2% rejection is optimistic.
 - A confidence threshold is not out-of-distribution detection. The old model was ≥ 70% sure on a third of the random images.
 - When a test result looks too familiar, suspect caching before believing it.
+
+### 9 Dec 2026: both models in one app, and a small field-photo test
+**Why:** neither model is clearly better. Model A (38 classes) names a disease for anything, even a car. Model B (39 classes)
+rejects unrelated images but also rejected my potato field photo. So I ship both and show the difference instead of hiding it.
+
+**What I did (no retraining):**
+- Kept both checkpoints: `models/model_38.pth` (Model A, copied from `outputs/efficientnet/best.pth`) and `models/model_39.pth`
+  (Model B, renamed from `best_model.pth`). I checked the SHA-256 of both against their sources.
+- Gradio app: Model A / Model B / Compare both, with top-3, the 0.70 warning and Grad-CAM for each model, plus an honest note.
+  `compare_models()` and `warning_text()` now live in `src/predict.py`, so the app and the field test share the same logic.
+- Browser demo: the same selector. Both models are exported to ONNX and load lazily from versioned URLs (`?v=2models-v1`).
+  ONNX vs PyTorch: Model A 5/5 same top-1, max difference 1.96e-05 (logits) / 3.93e-06 (probabilities). Model B 7/7, 1.81e-05 / 6.56e-07.
+- `scripts/field_test.py`: runs both models on the photos in `test_images/` (git-ignored, never committed) and writes
+  `outputs/field_test.csv`. The true label comes from the filename.
+
+**Field test (small and informal, not a benchmark):** 7 web photos of supported crops + the sports car.
+- **Crop photos (n = 7):** Model A correct 4, wrong 3 (3 of the correct ones were below 0.70). Model B correct 0, rejected 6, wrong 1.
+- **Sports car (n = 1):** Model B rejected it; Model A said *Tomato healthy*.
+- **Stands out:** the only photo that was *not* rejected by Model B is the one that looks most like PlantVillage (a single tomato leaf on
+  a white surface), and both models got that one wrong. This fits my hypothesis that "Not a leaf" learned "not a PlantVillage-style
+  photo", but 7 photos can't prove it.
+
+**What went wrong:**
+1. **Downloads.** The corn rust link I was given returned HTTP 403 from UMN. The UMass late-blight page was also 403. The Ohio State corn
+   image downloaded at a crawl and came back truncated twice, so I stopped waiting for it. Corn and banana are still missing; I'll add them
+   by hand and rerun `field_test.py`.
+2. **Truncated files look fine until you open them.** curl reported HTTP 200 for the strawberry, corn and banana images, but they
+   were cut off by the timeout. Opening every file with PIL caught it.
+3. **Rules I followed to keep the test honest:** I picked the first reasonable leaf photo on each page and checked every image
+   before running any model. I skipped a UMass apple-scab figure because it was a multi-panel collage. The strawberry photo is a
+   tray of plants, not a single leaf, and the potato late-blight photo has a small arrow drawn on it. Both are noted in `test_images/SOURCES.txt`.
+4. **PowerShell 5.1:** `Set-Content -Encoding` was rejected in this shell, and apostrophes inside a single-quoted here-string
+   broke a script. Nothing was half-written; I redid both edits with the editor.

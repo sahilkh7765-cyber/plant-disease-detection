@@ -1,11 +1,11 @@
-"""Export both deployed checkpoints to ONNX for the in-browser (static) demo, and check them against PyTorch.
+"""Export the deployed checkpoints to ONNX for the in-browser (static) demo, and check them against PyTorch.
 
-Each ONNX model takes an already-normalised 1x3x224x224 float tensor and returns 38 (Model A)
+Each ONNX model takes an already-normalised 1x3x224x224 float tensor and returns 38 (Models A and C)
 or 39 (Model B) logits. Resizing, cropping and ImageNet normalisation happen in JavaScript
 (space_static/app.js).
 
-Run: python scripts/export_onnx.py            (both models)
-     python scripts/export_onnx.py --model A  (only one)
+Run: python scripts/export_onnx.py            (all models)
+     python scripts/export_onnx.py --model C  (only one)
 """
 import argparse
 import json
@@ -23,6 +23,13 @@ from src.predict import load_model, preprocess  # noqa: E402
 
 OUT_DIR = config.ROOT / "space_static"
 N_CHECK = 5
+# A and C both have 38 classes, so file names are per model, not per class count.
+# C shares the class list file with A (same labels, same order).
+ONNX_FILES = {
+    "A": ("model_38.onnx", "class_names_38.json"),
+    "B": ("model_39.onnx", "class_names_39.json"),
+    "C": ("model_38_field.onnx", "class_names_38.json"),
+}
 
 
 def export(model, path):
@@ -75,14 +82,18 @@ def softmax(z):
 
 
 def export_one(key):
-    """Export config.MODELS[key] to space_static/model_<n>.onnx + class_names_<n>.json, then check it."""
+    """Export config.MODELS[key] to space_static/<ONNX_FILES[key]>, then check it."""
     label, ckpt = config.MODELS[key]
     model, class_names, model_name = load_model(ckpt, device="cpu")
-    n = len(class_names)
-    onnx_path = OUT_DIR / f"model_{n}.onnx"
-    print(f"\n=== {label}: {model_name} ({n} classes) -> {onnx_path.name}")
+    onnx_name, classes_name = ONNX_FILES[key]
+    onnx_path, classes_path = OUT_DIR / onnx_name, OUT_DIR / classes_name
+    print(f"\n=== {label}: {model_name} ({len(class_names)} classes) -> {onnx_path.name}")
+    # a shared class list must not silently change under the other model
+    if classes_path.exists() and json.loads(classes_path.read_text()) != class_names:
+        sys.exit(f"{classes_path.name} exists with a different class list")
     export(model, onnx_path)
-    (OUT_DIR / f"class_names_{n}.json").write_text(json.dumps(class_names, indent=1))
+    if not classes_path.exists():
+        classes_path.write_text(json.dumps(class_names, indent=1))
     print(f"ONNX size: {onnx_path.stat().st_size / 1024**2:.1f} MB")
 
     logit_diff, _, agree, n_img = check_against_pytorch(model, class_names, onnx_path)
@@ -92,7 +103,7 @@ def export_one(key):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", choices=sorted(config.MODELS), help="default: export both")
+    parser.add_argument("--model", choices=sorted(config.MODELS), help="default: export all")
     args = parser.parse_args()
     OUT_DIR.mkdir(exist_ok=True)
     for key in [args.model] if args.model else sorted(config.MODELS):

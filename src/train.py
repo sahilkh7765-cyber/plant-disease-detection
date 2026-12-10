@@ -30,8 +30,10 @@ def set_seed(seed):
     torch.cuda.manual_seed_all(seed)
 
 
-def run_dir(model_name, subset, negatives=False):
-    # keep smoke-test and negative-class runs separate so they never overwrite the original runs
+def run_dir(model_name, subset, negatives=False, run_name=None):
+    # keep smoke-test, negative-class and optimisation runs separate so they never overwrite the original runs
+    if run_name:
+        return config.OUTPUT_DIR / (f"opt_{run_name}" + ("_subset" if subset else ""))
     name = model_name + ("_neg" if negatives else "") + ("_subset" if subset else "")
     return config.OUTPUT_DIR / name
 
@@ -82,24 +84,35 @@ def main():
     parser.add_argument("--negatives", action="store_true", help="add the 39th 'Not a leaf' class")
     parser.add_argument("--lr", type=float, default=config.LR)
     parser.add_argument("--batch-size", type=int, default=config.BATCH_SIZE)
+    # field-photo optimisation of the 38-class model (each experiment changes one of these)
+    parser.add_argument("--split", default="original", choices=["original", "grouped"])
+    parser.add_argument("--aug", default="base", choices=["base", "strong"])
+    parser.add_argument("--bg-paste", action="store_true", help="class-balanced background replacement")
+    parser.add_argument("--label-smoothing", type=float, default=0.0)
+    parser.add_argument("--seed", type=int, default=config.SEED)
+    parser.add_argument("--run-name", help="saves to outputs/opt_<run-name>/")
+    parser.add_argument("--workers", type=int, default=config.NUM_WORKERS, help="DataLoader workers (fewer = less RAM)")
     args = parser.parse_args()
 
-    set_seed(config.SEED)
+    set_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device} | model: {args.model} | epochs: {args.epochs} | subset: {args.subset} | "
-          f"negatives: {args.negatives}")
+          f"negatives: {args.negatives} | split: {args.split} | aug: {args.aug} | bg-paste: {args.bg_paste} | "
+          f"label smoothing: {args.label_smoothing} | seed: {args.seed}")
 
-    loaders, class_names = get_loaders(args.batch_size, args.subset, negatives=args.negatives)
+    loaders, class_names = get_loaders(args.batch_size, args.subset, num_workers=args.workers, negatives=args.negatives,
+                                       split_name=args.split,
+                                       aug=args.aug, bg_paste=args.bg_paste)
     print(f"train {len(loaders['train'].dataset)} | val {len(loaders['val'].dataset)} | "
           f"test {len(loaders['test'].dataset)} | classes {len(class_names)}")
 
     model = build_model(args.model, len(class_names)).to(device)
-    criterion = nn.CrossEntropyLoss()
+    criterion = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=config.WEIGHT_DECAY)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
     scaler = torch.amp.GradScaler(enabled=device.type == "cuda")
 
-    out_dir = run_dir(args.model, args.subset, args.negatives)
+    out_dir = run_dir(args.model, args.subset, args.negatives, args.run_name)
     out_dir.mkdir(parents=True, exist_ok=True)
     best_acc, history = 0.0, []
     start = time.time()
@@ -122,7 +135,8 @@ def main():
     df.to_csv(out_dir / "history.csv", index=False)
     plot_history(df, out_dir / "history.png")
     meta = {"model": args.model, "epochs": args.epochs, "subset": args.subset, "negatives": args.negatives,
-            "num_classes": len(class_names), "batch_size": args.batch_size,
+            "num_classes": len(class_names), "batch_size": args.batch_size, "split": args.split, "aug": args.aug,
+            "bg_paste": args.bg_paste, "label_smoothing": args.label_smoothing, "seed": args.seed,
             "lr": args.lr, "best_val_acc": best_acc, "train_time_sec": train_time, "device": str(device),
             "gpu": torch.cuda.get_device_name(0) if device.type == "cuda" else None}
     (out_dir / "train_meta.json").write_text(json.dumps(meta, indent=2))

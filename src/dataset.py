@@ -1,6 +1,7 @@
 """Stratified 70/15/15 split and DataLoaders for PlantVillage."""
 import csv
 import json
+import random
 
 from PIL import Image
 from sklearn.model_selection import train_test_split
@@ -8,10 +9,24 @@ from torch.utils.data import DataLoader, Dataset
 from torchvision import transforms
 
 from src import config
+from src.background import paste_on_background
 
 
-def get_transforms(train):
+def get_transforms(train, aug="base"):
+    """aug='base' is the original setup; aug='strong' is for the field-photo experiments (run b)."""
     norm = transforms.Normalize(config.IMAGENET_MEAN, config.IMAGENET_STD)
+    if train and aug == "strong":
+        # field photos: leaf smaller / off-centre, blur, odd angles, other light; erasing mimics occlusion
+        return transforms.Compose([
+            transforms.RandomResizedCrop(config.IMG_SIZE, scale=(0.3, 1.0)),
+            transforms.RandomHorizontalFlip(),
+            transforms.RandomPerspective(distortion_scale=0.3, p=0.3),
+            transforms.ColorJitter(0.4, 0.4, 0.4, 0.05),
+            transforms.RandomApply([transforms.GaussianBlur(5, sigma=(0.1, 2.0))], p=0.3),
+            transforms.ToTensor(),
+            norm,
+            transforms.RandomErasing(p=0.25),
+        ])
     if train:
         return transforms.Compose([
             transforms.RandomResizedCrop(config.IMG_SIZE, scale=(0.8, 1.0)),
@@ -77,9 +92,10 @@ def take_subset(items, n, seed=config.SEED):
 
 
 class LeafDataset(Dataset):
-    def __init__(self, items, transform):
+    def __init__(self, items, transform, paste=None):
         self.items = items
         self.transform = transform
+        self.paste = paste  # optional background replacement, applied before the transform
 
     def __len__(self):
         return len(self.items)
@@ -88,7 +104,29 @@ class LeafDataset(Dataset):
         rel_path, label = self.items[i]
         # negatives are stored as absolute paths; joining an absolute path just returns it
         img = Image.open(config.DATA_DIR / rel_path).convert("RGB")
+        if self.paste is not None:
+            img = self.paste(rel_path, img)
         return self.transform(img), label
+
+
+class ClassBalancedPaste:
+    """Replaces the PlantVillage background with a random negative image, using the per-class probabilities from
+    data/masks/paste_plan.json (made by scripts/make_masks.py), only for images whose mask passed the checks."""
+
+    def __init__(self):
+        plan = json.loads((config.MASK_DIR / "paste_plan.json").read_text())["per_class"]
+        self.p_class = {c: v["p_if_usable"] for c, v in plan.items()}
+        rows = csv.DictReader(open(config.MASK_DIR / "coverage.csv", encoding="utf-8"))
+        self.usable = {r["path"] for r in rows if r["ok"] == "1"}
+        neg = make_negative_split()
+        # training part of the negatives only, cluttered sources only (Folio/Swedish are plain leaves)
+        self.bg_paths = [str(config.NEG_DIR / p) for p, src in neg["train"] if src in {"coco", "dtd", "flowers102"}]
+
+    def __call__(self, rel_path, img):
+        if rel_path not in self.usable or random.random() >= self.p_class[rel_path.split("/")[0]]:
+            return img
+        mask = Image.open((config.MASK_DIR / rel_path).with_suffix(".png"))
+        return paste_on_background(img, mask, Image.open(random.choice(self.bg_paths)))
 
 
 # ---------------------------------------------------------------- negative class
@@ -134,9 +172,9 @@ def negative_items(name):
     return [(str(config.NEG_DIR / p), label) for p, _ in neg[name]]
 
 
-def make_loader(items, train, batch_size=config.BATCH_SIZE, num_workers=config.NUM_WORKERS):
+def make_loader(items, train, batch_size=config.BATCH_SIZE, num_workers=config.NUM_WORKERS, aug="base", paste=None):
     return DataLoader(
-        LeafDataset(items, get_transforms(train=train)),
+        LeafDataset(items, get_transforms(train=train, aug=aug), paste if train else None),
         batch_size=batch_size,
         shuffle=train,
         num_workers=num_workers,
@@ -145,11 +183,17 @@ def make_loader(items, train, batch_size=config.BATCH_SIZE, num_workers=config.N
     )
 
 
-def get_loaders(batch_size=config.BATCH_SIZE, subset=None, num_workers=config.NUM_WORKERS, negatives=False):
-    split = make_split()
+def get_loaders(batch_size=config.BATCH_SIZE, subset=None, num_workers=config.NUM_WORKERS, negatives=False,
+                split_name="original", aug="base", bg_paste=False):
+    """split_name: 'original' (random split.json) or 'grouped' (split_grouped.json, near-duplicates kept together)."""
+    if split_name == "grouped":
+        split = json.loads(config.GROUPED_SPLIT_FILE.read_text())
+    else:
+        split = make_split()
     class_names = list(split["class_names"])
     if negatives:
         class_names.append(config.NEG_CLASS)
+    paste = ClassBalancedPaste() if bg_paste else None
     loaders = {}
     for name in ["train", "val", "test"]:
         items = [tuple(x) for x in split[name]]
@@ -158,5 +202,5 @@ def get_loaders(batch_size=config.BATCH_SIZE, subset=None, num_workers=config.NU
         if subset:
             # val/test get a proportional slice of the subset
             items = take_subset(items, subset if name == "train" else max(subset // 4, 1))
-        loaders[name] = make_loader(items, name == "train", batch_size, num_workers)
+        loaders[name] = make_loader(items, name == "train", batch_size, num_workers, aug=aug, paste=paste)
     return loaders, class_names

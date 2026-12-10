@@ -1,4 +1,5 @@
-// In-browser inference with onnxruntime-web, two models (A: 38 classes, B: 39 with "Not a leaf").
+// In-browser inference with onnxruntime-web, three models (A: 38 classes, B: 39 with "Not a leaf",
+// C: 38 classes, field-tuned experiment).
 // Preprocessing mirrors the PyTorch eval transform: resize short side to 256, center-crop 224, ImageNet normalise.
 
 const RESIZE = 256;
@@ -8,11 +9,13 @@ const STD = [0.229, 0.224, 0.225];
 const NEG_CLASS = "Not_a_leaf"; // 39th class, see src/config.py
 const LOW_CONF = 0.7; // same threshold as the Python app
 // bump when a model changes, so browsers don't keep using a cached old .onnx file
-const MODEL_VERSION = "2models-v1";
+const MODEL_VERSION = "3models-v1";
 
 const MODELS = {
   A: { label: "Model A: 38 classes", onnx: "model_38.onnx", classes: "class_names_38.json" },
   B: { label: "Model B: 39 classes (rejects non-leaves)", onnx: "model_39.onnx", classes: "class_names_39.json" },
+  // C has the same 38 labels as A, so it shares A's class list
+  C: { label: "Model C: 38 classes, field-tuned experiment", onnx: "model_38_field.onnx", classes: "class_names_38.json" },
 };
 const loaded = {}; // key -> Promise<{ session, classNames }>, loaded lazily on first use
 let currentSrc = null;
@@ -101,13 +104,13 @@ function resultsHTML(top) {
 
 function selectedKeys() {
   const mode = document.querySelector('input[name="mode"]:checked').value;
-  return mode === "both" ? ["A", "B"] : [mode];
+  return mode === "all" ? Object.keys(MODELS) : [mode];
 }
 
 // show one results card per selected model
 function layoutPanels(keys) {
   for (const key of Object.keys(MODELS)) $(`panel-${key}`).hidden = !keys.includes(key);
-  $("results-grid").classList.toggle("two", keys.length === 2);
+  $("results-grid").dataset.count = keys.length; // CSS lays out 1 or 3 columns
 }
 
 function setStatus(keys, text) {
@@ -176,8 +179,9 @@ function setupUI() {
   }
 }
 
-// ?test=<image url>&model=A|B|both runs the prediction and writes JSON to the page (used for headless testing)
+// ?test=<image url>&model=A|B|C|all runs the prediction and writes JSON to the page (used for headless testing)
 async function runTestMode(src, mode) {
+  if (mode === "both") mode = "all"; // old test URLs from the two-model version
   const radio = document.querySelector(`input[name="mode"][value="${mode}"]`);
   if (radio) radio.checked = true;
   currentSrc = src;
@@ -194,7 +198,7 @@ async function init() {
     await Promise.all(keys.map(loadModel));
     setStatus(keys, "Model ready. Upload a leaf image or click an example.");
     const params = new URLSearchParams(location.search);
-    if (params.get("test")) await runTestMode(params.get("test"), params.get("model") || "both");
+    if (params.get("test")) await runTestMode(params.get("test"), params.get("model") || "all");
   } catch (err) {
     setStatus(keys, `Failed to load the model: ${err.message}`);
     $("test-output").textContent = `ERROR: ${err.message}`;

@@ -8,11 +8,11 @@
     :root { --green: #2f7d32; --border: #d9e2d9; --muted: #5f6b5f; }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d261d; background: #f6f8f5; }
-    main { max-width: 1080px; margin: 0 auto; padding: 32px 20px 48px; }
+    main { max-width: 1240px; margin: 0 auto; padding: 32px 20px 48px; }
     h1 { margin: 0 0 6px; font-size: 1.7rem; }
     .sub { margin: 0 0 24px; color: var(--muted); }
-    .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 20px; align-items: start; }
-    @media (max-width: 700px) { .grid { grid-template-columns: 1fr; } }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.2fr); gap: 20px; align-items: start; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
     .card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
     .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 260px;
             border: 2px dashed var(--border); border-radius: 10px; cursor: pointer; text-align: center; color: var(--muted); }
@@ -28,8 +28,9 @@
     .modes { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 14px 0 0; font-size: .92rem; }
     .modes label { cursor: pointer; }
     #results-grid { display: grid; gap: 20px; }
-    #results-grid.two { grid-template-columns: 1fr 1fr; }
-    @media (max-width: 700px) { #results-grid.two { grid-template-columns: 1fr; } }
+    #results-grid[data-count="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 900px) { #results-grid[data-count="3"] { grid-template-columns: 1fr; } }
+    .card h2 small { display: block; font-weight: normal; font-size: .8rem; color: var(--muted); margin-top: 2px; }
     .honest { margin: 0 0 24px; padding: 12px 14px; border-radius: 10px; background: #fff; border: 1px solid var(--border);
               font-size: .9rem; line-height: 1.5; }
     .warning { margin: 0 0 14px; padding: 10px 12px; border-radius: 8px; background: #fff4e0; border: 1px solid #f0c36d;
@@ -43,14 +44,17 @@
 <body>
 <main>
   <h1>🌿 Plant leaf disease detection</h1>
-  <p class="sub">Two EfficientNet-B0 models trained on PlantVillage (38 classes, 14 crops). Model B adds a "Not a leaf / unsupported" class. Runs entirely in your browser, and your image is never uploaded.</p>
+  <p class="sub">Three EfficientNet-B0 models trained on PlantVillage (38 classes, 14 crops). Model B adds a "Not a leaf / unsupported" class; Model C is a field-tuned experiment. Runs entirely in your browser, and your image is never uploaded.</p>
 
   <p class="honest">
     <strong>Honest note.</strong> Model B rejects most non-leaf images (in a held-out test, confident wrong answers on
     unrelated images dropped from 32.6% to 0.6%), but it also rejects real field photos of supported crops: in a small
     informal test of 7 web photos it rejected 6. Model A usually still names a disease (4 of those 7 were right,
     3 of them with low confidence), but it also confidently mislabels some leaves and non-leaf images.
-    <strong>Neither model is a diagnostic tool.</strong>
+    <strong>Model C is an experiment</strong> trained to cope better with field photos: on 2,323 PlantDoc field photos it
+    averaged 24.9% accuracy over 3 training seeds vs 20.3% for Model A, but on the held-out 236 field photos the gain
+    (31.8% vs 28.4%) is not statistically significant, and on the 7 web photos it got only 2 right.
+    <strong>None of these models is a diagnostic tool.</strong>
   </p>
 
   <div class="grid">
@@ -68,7 +72,8 @@
       <div class="modes" role="radiogroup" aria-label="Model">
         <label><input type="radio" name="mode" value="A"> Model A: 38 classes</label>
         <label><input type="radio" name="mode" value="B"> Model B: 39 classes (rejects non-leaves)</label>
-        <label><input type="radio" name="mode" value="both" checked> Compare both</label>
+        <label><input type="radio" name="mode" value="C"> Model C: 38 classes, field-tuned experiment</label>
+        <label><input type="radio" name="mode" value="all" checked> Compare all</label>
       </div>
     </div>
 
@@ -81,14 +86,19 @@
         <h2>Model B: 39 classes</h2>
         <div id="results-B"><p class="status">Loading model…</p></div>
       </div>
+      <div class="card" id="panel-C">
+        <h2>Model C: 38 classes<small>field-tuned experiment</small></h2>
+        <div id="results-C"><p class="status">Loading model…</p></div>
+      </div>
     </div>
   </div>
 
   <p class="note">
     <strong>Limitations:</strong> PlantVillage images are lab photos of single leaves on plain backgrounds.
     Real field photos, other crops and diseases outside the 38 classes will often be classified wrongly.
-    Model B's "Not a leaf" class and the low-confidence warning (top-1 below 70%) catch some unrelated images, but not
-    all, and Model B also rejects many real field photos. A confident wrong answer is still possible with either model. This is a student project, not a diagnostic tool.
+    Model B's "Not a leaf" class and the low-confidence warning (top-1 below 70%, a rough heuristic) catch some unrelated
+    images, but not all, and Model B also rejects many real field photos. Model C is still right on only about 1 in 3
+    field photos. A confident wrong answer is possible with any of the models. This is a student project, not a diagnostic tool.
     The full app with Grad-CAM heatmaps runs locally. See the
     <a href="https://github.com/sahilkh7765-cyber/plant-disease-detection">GitHub repo</a>.
   </p>
@@ -96,6 +106,6 @@
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"></script>
-<script src="app.js?v=2models-v1"></script>
+<script src="app.js?v=3models-v1"></script>
 </body>
 </html>

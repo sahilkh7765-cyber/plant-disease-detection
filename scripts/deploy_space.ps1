@@ -16,7 +16,7 @@ $repo = "$User/$Space"
 # fail early if not logged in or the exported model is missing
 hf auth whoami
 if ($LASTEXITCODE -ne 0) { throw "Not logged in. Run: hf auth login" }
-foreach ($f in "index.html", "app.js", "README.md", "model_38.onnx", "class_names_38.json", "model_39.onnx", "class_names_39.json") {
+foreach ($f in "index.html", "app.js", "README.md", "model_38.onnx", "class_names_38.json", "model_39.onnx", "class_names_39.json", "model_38_field.onnx") {
     if (-not (Test-Path "space_static/$f")) { throw "space_static/$f not found. Run: python scripts/export_onnx.py" }
 }
 
@@ -27,7 +27,7 @@ if ($LASTEXITCODE -ne 0) { throw "Could not create Space $repo" }
 # (single model.onnx / class_names.json from the one-model demo, an early style.css)
 hf upload $repo space_static . --type space `
     --delete "model.onnx" --delete "class_names.json" --delete "style.css" `
-    --commit-message "Deploy static in-browser demo (Model A + Model B)"
+    --commit-message "Deploy static in-browser demo (Models A, B and C)"
 if ($LASTEXITCODE -ne 0) { throw "Upload failed" }
 
 Write-Host "Done. Space: https://huggingface.co/spaces/$repo"

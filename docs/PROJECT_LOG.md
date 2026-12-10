@@ -297,3 +297,187 @@ rejects unrelated images but also rejected my potato field photo. So I ship both
    tray of plants, not a single leaf, and the potato late-blight photo has a small arrow drawn on it. Both are noted in `test_images/SOURCES.txt`.
 4. **PowerShell 5.1:** `Set-Content -Encoding` was rejected in this shell, and apostrophes inside a single-quoted here-string
    broke a script. Nothing was half-written; I redid both edits with the editor.
+
+### 9–10 Dec 2026: optimising Model A for field photos (work in progress, this entry is updated as runs finish)
+**Goal:** make the 38-class model better on real field photos without touching Model B. One change per run, seed 42,
+5 epochs, same hyperparameters. `test_images/` is not used until the very end.
+
+**Step 0: measuring honestly first**
+- **Model A re-measured:** 99.69% / macro F1 0.9947 on the original test split (same as before).
+- **Grouped split:**
+  - **How:** a 64-bit DCT perceptual hash for every image; same-class pairs at Hamming distance ≤ 4 are merged into groups; whole groups
+    are assigned with `StratifiedGroupKFold` (seed 42) → 38,015 / 8,146 / 8,144.
+  - **Why T = 4:** I looked at a contact sheet of pairs at each distance. At 0–4 the pairs are mostly the same leaf; at 6, union-find
+    chained 2,118 *different* soybean leaves into one group. Only 2.6% of images end up in a group of 2+.
+  - **Caveat:** the hash only finds near-identical photos, not the same leaf from another angle. `split.json` is unchanged (SHA checked).
+- **Model A on a leak-free test set:** the 7,955 original test images with no near-duplicate in the original train split. Result:
+  **99.69%**, the same as before. So detectable near-duplicates were *not* inflating the score. (Model A on the grouped test split is
+  not meaningful, because many of those images were in its training data.)
+- **PlantDoc** (CC BY 4.0, real field/web photos):
+  - **Data:** 27 of its classes map onto ours; 2,340 "train" images are my field-val set (only for comparing configs, never trained
+    on) and 236 "test" images are kept for the end.
+  - **Model A on field-val: 20.4% accuracy**, ECE 0.42. When it was right, it still showed the low-confidence warning 36% of the time;
+    when it was wrong, only 62% of the time.
+
+**Masks for background replacement: took four tries.**
+1. **Distance from the border colour:** often kept the leaf's *shadow* and dropped the leaf.
+2. **Chroma (colour saturation):** lost dark bluish-green leaves.
+3. **Chromaticity (colour without brightness):** good on most leaves, but my reviewer found that coverage alone let through masks with
+   holes, a diagonal cut, a missing middle and lost diseased tissue. → **added solidity ≥ 0.90** (mask area / convex hull area).
+4. **Corn common rust:** these photos are on a black background and left a dark fringe. I removed near-black pixels (RGB all < 25)
+   and re-cleaned, then checked 12 masks on a sheet: the big fringe was gone, but a thin dark halo was still visible at full size.
+   As agreed beforehand, **Corn common rust is never pasted**. I also excluded the 104 other black-background photos (101 Tomato
+   late blight), because they have the same cause.
+
+**Result:** 10,118 of 38,015 training masks are usable (26.6%). **Pasting is class-balanced:** each class gets the probability that
+pastes ~35% of its images where possible. Only 8 classes reach 35%. Five get **no** pasting at all: Corn common rust, Grape esca,
+Peach healthy, Grape black rot, Corn healthy. The masks fail on dark glossy, lobed or frame-filling leaves. Risk: the model could
+learn "cluttered background → not one of those classes". I'll check those classes on PlantDoc after training.
+
+**PlantDoc clean-up (before any optimised run was evaluated):**
+- **Train vs test overlap:** 15 PlantDoc "train" images are identical to "test" images. I excluded them from field-val, so choosing a
+  config can't peek at the field-test.
+- **Overlap with my informal photos:** two of them are in PlantDoc "train". `potato_early_blight.jpg` is at hash distance 2, and
+  `potato_late_blight_1.jpg` is identical to a PlantDoc image **labelled early blight**, while Cornell's extension page calls it late
+  blight, which is an example of PlantDoc label noise. I excluded both from field-val, so the final informal check stays independent of
+  the config choice. Field-val is now **2,323** images; field-test is unchanged at 236.
+- **Model A's field-val number:** the 20.4% above was measured on all 2,340 images. I re-measure it on the 2,323 for the final table.
+- **A bug I caught in my own script:** `opt_eval.py` first wrote its results into `outputs/efficientnet/metrics.json`, which the original
+  `evaluate.py` also uses. The original keys survived, but I moved the new results to a separate `opt_metrics.json`.
+
+**Runs a–e (seed 42, grouped split, 6.1–6.6 min each).** Field-val = 2,323 PlantDoc images; ECE and flag rates are on field-val.
+
+| Run | Grouped PV test | Field-val acc | Field-val ECE | Correct flagged | Wrong flagged |
+|---|---|---|---|---|---|
+| a baseline | 99.78% | 20.10% | 0.579 | 22.1% | 36.7% |
+| b strong aug | 99.69% | 19.59% | 0.510 | 30.1% | 50.6% |
+| c background paste | 99.55% | 20.06% | 0.368 | 39.9% | 68.9% |
+| d strong aug + paste | 99.63% | 24.88% | 0.340 | 37.0% | 71.3% |
+| e d + label smoothing 0.1 | 99.64% | 25.70% | 0.222 | 55.1% | 78.8% |
+
+What I saw (before the seed repeats, so none of this is a conclusion yet):
+- **Each change alone (b, c) did nothing for field accuracy**, but together (d) they gave about +5 points. Possibly an interaction:
+  pasted backgrounds plus crops, blur and perspective look more like field photos than either alone.
+- **Label smoothing** made the model much less confident everywhere. On PlantVillage its ECE went *up* (0.001 → 0.095, i.e. underconfident),
+  on field-val it went down (0.34 → 0.22).
+- **The shortcut risk I worried about shows up.** For the classes that were never pasted, strong augmentation alone (b) gave Corn common rust
+  20% and Grape black rot 55% on field-val, but with pasting (d, e) they fell to 5–6% and 30–32%. Peach healthy is ~0% in every run.
+  These are small counts (106, 56, 103 images), so it's a hint, not proof.
+- **The best 2 by field-val are e and d**, so both get seeds 43 and 44.
+
+**Seed repeats: stopped, not finished.** The first one (e, seed 43) was stopped by Claude Code during epoch 1 because the laptop ran
+critically low on memory (16 GB, with training workers + pasting). No checkpoint was written, so there's no half-finished run that could
+be mistaken for a complete one. I did **not** restart it on my own, because memory might still be short. Until these seed repeats are done,
+**I can't say whether d or e is really better than the baseline or than each other**; the d-vs-e gap (0.8 points) is certainly too small
+to call. The final PlantDoc field-test and the `test_images/` check are also on hold, because the winning config isn't fixed yet.
+
+**Calibration (seed-42 runs d and e, from cached logits; field-test not touched):**
+- **Run e:** T_pv = 0.54 (it *sharpens*, because label smoothing made the model underconfident on lab images). That fixes PlantVillage
+  ECE (0.096 → 0.0015) but makes field-val worse (0.22 → 0.47).
+- **Run e, other way round:** T_field = 1.47 brings field-val ECE to 0.04 (in-sample), but then 98% of *correct* field answers get the
+  low-confidence warning, and PlantVillage ECE becomes 0.40.
+- **Run d:** T_pv ≈ 1.00 (no change). T_field = 2.41 → field-val ECE 0.34 → 0.055 (in-sample), but 84% of correct field answers flagged.
+- **Lesson:** one temperature can't calibrate both lab photos and field photos. The model's confidence means something different in each
+  setting, so the 0.70 warning can't be tuned to work well for both with a single number.
+
+**Decisions made before the seed repeats (so the results can't influence them):**
+- **Winner rule:** the config (d or e) with the higher *mean* field-val accuracy over seeds 42/43/44 wins. If the two means are within the
+  seed spread, the one with the lower field-val ECE wins.
+- **No temperature in Model C.** Neither T_pv nor T_field helps both settings (see above). Model C keeps the plain softmax and the 0.70
+  warning, which is labelled as a rough heuristic.
+- **Restarted the seed repeats with 2 DataLoader workers instead of 4.** This changes speed, not results; the data order depends on the seed.
+  A watchdog checks free RAM every 20 s and stops training below 1 GB.
+- **Skip check fixed:** the run script used to skip any run that had a `best.pth`. A run killed after epoch 1 would have one, so now it only
+  skips runs with a `train_meta.json`, which is written at the very end.
+
+**Seed repeats, second attempt (2 workers): training finished, evaluation was stopped by low memory.**
+- **All 4 runs trained completely** (5 epochs each, 8.3–8.5 min, about 25% slower with 2 workers). Each has `best.pth` and `train_meta.json`.
+  Best grouped PlantVillage val accuracy: e s43 99.58%, e s44 99.61%, d s43 99.64%, d s44 99.51%.
+- **Then memory got critical again.** About 10 s after the evaluation step started (01:33), Claude Code stopped both the run script and
+  my watchdog. The watchdog never fired: the lowest free RAM it logged (every 20 s) was 2.99 GB, so the spike was faster than its interval.
+  No evaluation output was written (no logits cache, no `opt_metrics.json` for the seed runs), so nothing half-finished is left. No Python
+  process was left running.
+- **As instructed, I stopped here and did not continue.** Not done yet: evaluating the 4 seed runs, re-measuring Model A on the 2,323-image
+  field-val, the comparison report, locking the winner, the PlantDoc field-test and the `test_images/` check. **No winner has been chosen.**
+- **My guess at the cause (not verified):** evaluation loads PlantDoc field photos at full size (often several megapixels) in worker
+  processes while the training run's memory may not have been released yet. Running evaluation alone, with fewer workers, is the obvious
+  next try.
+
+**The memory problem, overall (three stops):**
+1. **Seed repeats, first try (4 workers):** Claude Code stopped training during epoch 1 because the laptop ran critically low on memory.
+2. **Seed repeats, second try (2 workers):** training finished, but evaluation, started right after, was stopped within about 10 s. My
+   watchdog (20 s interval) never saw it coming: the lowest it logged was 2.99 GB.
+3. **Fix that worked:** evaluation on its own, **one checkpoint per fresh Python process**, 2 workers, logits and metrics saved after every
+   eval set, and a guard that checks free RAM **every 2 s** and stops the process tree below 1 GB. Image loading and resizing were **not**
+   changed. Lowest free RAM across all evaluations was 3.85 GB; the guard never fired. My guess at the cause (not verified): evaluation
+   started while the previous training process's RAM was still in use.
+- **Two bugs in my own wrapper script**, neither a memory or model problem:
+  - `Start-Process -PassThru` in Windows PowerShell reports an empty exit code unless the process handle is read straight away, so a
+    successful run was reported as "failed". I fixed it by caching the handle.
+  - `$LASTEXITCODE` isn't set by a `.ps1` script that ends without `exit`, so the follow-up Model A evaluation silently didn't run. I
+    noticed because Model A still showed the old 2,340-image number, and re-ran it.
+
+**Seed repeats: results (field-val = 2,323 PlantDoc images)**
+
+| Config | Seed 42 | Seed 43 | Seed 44 | Mean ± std | Field-val ECE mean |
+|---|---|---|---|---|---|
+| d strong aug + paste | 24.88% | 22.04% | 24.58% | 23.83 ± 1.56% | 0.354 |
+| e d + label smoothing | 25.70% | 24.49% | 24.41% | 24.87 ± 0.72% | 0.264 |
+
+- **Winner rule (fixed before these numbers existed):** e's mean is 1.03 points higher, but that's within the seed spread (d's std is
+  1.56). So the tie-break applies: lower field-val ECE → **e wins**. Saved to `outputs/opt_winner.json` *before* the field-test was run.
+  Model C = the seed-42 run of e (`outputs/opt_strongaug_bg_ls/best.pth`), as fixed in advance, with no temperature.
+- **Model A re-measured** on the same 2,323 images: **20.32%**, ECE 0.420.
+- **What I can and can't claim:** all 6 d/e runs (22.0–25.7%) beat the single-seed baseline a (20.10%) and Model A (20.32%). But the
+  baseline was only run with one seed, so "about +4 points on field-val" is likely but not seed-tested for the baseline itself.
+  Lab accuracy barely moved (99.65–99.69% vs 99.78%).
+
+**Final, touched once: PlantDoc field-test (236 images)**
+- **Memory dry run first:** the same script, settings and guard on field-val with the winner's logits cache moved aside, so every image
+  was loaded again. It fitted (lowest 4.39 GB free) and reproduced the cached logits exactly (max difference 0.0).
+- **Model C 31.78% (75/236) vs Model A 28.39% (67/236).** ECE 0.248 vs 0.385. Paired on the same images: C alone right on 26, A alone on
+  18. **Exact McNemar p = 0.29**; paired bootstrap 95% CI for C − A: **−2.1 to +8.9 points**. **This is not a significant improvement on
+  the held-out field set.** It points the same way as field-val, but 236 images can't confirm it.
+- **Temperature on field-test** (to confirm the no-temperature decision): T_pv makes field ECE worse (0.25 → 0.48); T_field gets it to 0.065
+  but flags 97% of correct answers. Unchanged conclusion.
+
+**Final, touched once: my informal `test_images/`** (7 crop photos + a sports car; tiny n, and 2 photos also appear in PlantDoc "train")
+- **Model A 4/7 correct, Model C 2/7.** C got Grape black rot and Strawberry leaf scorch. It lost Pepper bacterial spot and Potato early
+  blight, which A got right with low confidence. Both missed Apple scab, Potato late blight and Tomato Septoria (both said early blight
+  at ~90%). Both showed a disease label for the sports car, with a warning.
+- So on my own photos, Model C did **worse**. With n = 7 this proves nothing either way, but it's an honest counterweight to the PlantDoc
+  numbers.
+
+**Overall, honestly:** background pasting plus strong augmentation plus label smoothing gave a consistent ~+4 points on field-val across
+3 seeds and a non-significant +3.4 points on the held-out field-test. Even so, the best model is right on only about 1 in 3–4 field photos.
+The real fix is field training data, not lab tricks. **Stopped before integrating Model C into the app**, as instructed.
+
+**10 Dec 2026: Model C goes into the app (as an experiment)**
+- **Decision (made by me after reading the numbers):** ship config e, seed 42, with **no temperature**, labelled "field-tuned experiment",
+  as a third option next to A and B. A and B are unchanged: their checkpoints and ONNX files are byte-identical; only the page around them
+  changed.
+- **Checkpoint:** `models/model_38_field.pth` is a byte-identical copy of `outputs/opt_strongaug_bg_ls/best.pth` (SHA-256 checked). It has
+  the same 38 labels in the same order as Model A.
+- **Gradio app:** A / B / C / Compare all, one column per model (top-3 + warning + Grad-CAM). Checked by calling every mode in-process
+  and through a real launch with `gradio_client`.
+- **A naming problem I hit in the ONNX export:** files were named `model_<number of classes>.onnx`, so Model C (also 38 classes) would
+  have overwritten Model A's `model_38.onnx`. Each model now has its own file name (`model_38_field.onnx` for C). C shares
+  `class_names_38.json` with A, and the export refuses to run if that file's list would change. I checked with git that A's and B's files
+  didn't change. ONNX vs PyTorch for C: 5/5 top-1 agreement, max logit difference 7.5e-06.
+- **Static Space:** a third radio button and result card, and "Compare all" lays out 3 columns. I bumped the cache version to `3models-v1`
+  (A and B files are the same, only the URL changes). Old `?model=both` test links still work and mean "all".
+  **Checks:** headless Chrome in all 5 modes matched PyTorch's top-1 and probability, and I looked at a screenshot of the three-column layout.
+- **Tests:** 29 → 37. New ones:
+  - grouped split: the hash, union-find, and no group crossing splits
+  - Model C loads, has A's labels and *different* weights (catches a copied Model A file), and appears in compare
+  - every model has its own ONNX file, and the shipped C ONNX matches its checkpoint
+- **Not done, as instructed:** no push, no redeploy. The live Space still shows A and B only.
+
+**Notes for the write-up (asked for explicitly):**
+- **Pasting may hurt the classes that were never pasted.** On PlantDoc field-val, strong augmentation alone (b) got Corn common rust 20%
+  (of 106) and Grape black rot 55% (of 56). Once pasting was added (d, e) these fell to 5–6% and 30–32%. A plausible reason: the model
+  learns "cluttered background → not one of the classes that only ever had plain backgrounds". Small counts and one seed, so it's a
+  warning sign, not proof. Peach healthy is ~0% in every run.
+- **One temperature can't fit both lab and field photos.** On run e, T fitted on PlantVillage (0.54) fixes lab ECE but doubles field ECE;
+  T fitted on PlantDoc (1.47) fixes field ECE but makes 98% of correct field answers show the low-confidence warning. So Model C will not
+  include a temperature, and its 0.70 warning is only a rough heuristic.

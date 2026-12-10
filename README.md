@@ -17,7 +17,7 @@ when the top prediction is below 70% confidence.
     non-leaf/unsupported images rejected**, but it also rejected 6 of 7 real field photos of supported crops.
     See [Two models and what went wrong](#two-models-and-what-went-wrong).
   - **Model C** (38 classes, `models/model_38_field.pth`): a **field-tuned experiment**. On 236 held-out PlantDoc field photos it scored
-    **31.8% vs Model A's 28.4%**, which is **not statistically significant**, with better-calibrated confidence.
+    **31.8% vs Model A's 28.4%**, which is **not statistically significant**, with better-calibrated confidence (field-test ECE 0.247 vs 0.385).
     See [Model C: tuning the 38-class model for field photos](#model-c-tuning-the-38-class-model-for-field-photos-an-experiment).
 - Stack: PyTorch, torchvision, Gradio, ONNX / onnxruntime-web, Docker
 
@@ -233,21 +233,24 @@ Strong augmentation alone and background pasting alone did nothing for field acc
 - **Model C** is the seed-42 run of e, a choice also fixed in advance so I couldn't pick the luckiest seed.
 - **Against the baseline:** all six d/e runs (22.0–25.7%) are above baseline a (20.10%) and Model A (20.32%) on field-val. The baseline
   itself was only run with one seed.
-- **Lab accuracy:** it barely moved (99.64% vs 99.78% on the grouped test).
+- **Lab accuracy:** it barely moved (grouped PlantVillage test: 99.64% for e vs 99.78% for baseline a).
 
 ### Final result on the held-out field-test (236 PlantDoc images, looked at once)
 
-| Model | Accuracy | Macro F1 | ECE | Correct answers flagged by the 0.70 warning | Wrong answers flagged |
+All figures in this table are on the **PlantDoc field-test** (n = 236). Source: `outputs/opt_comparison.md`.
+
+| Model | Field-test accuracy | Field-test macro F1 | Field-test ECE | Field-test: correct answers flagged by the 0.70 warning | Field-test: wrong answers flagged |
 |---|---|---|---|---|---|
 | Model A | 28.39% (67/236) | 0.280 | 0.385 | 40.3% | 56.2% |
-| Model C | 31.78% (75/236) | 0.323 | 0.248 | 52.0% | 76.4% |
+| Model C | 31.78% (75/236) | 0.323 | 0.247 | 52.0% | 76.4% |
 
 - **The accuracy gain is not statistically significant.** On the same 236 images, only C was right on 26 and only A on 18: exact McNemar
   p = 0.29, paired bootstrap 95% CI for C − A: **−2.1 to +8.9 points**. It points the same way as field-val, but this test set is too
   small to confirm it.
-- **Calibration is better.** C's confidence is closer to its real accuracy (ECE 0.25 vs 0.39), and its warning catches more wrong answers
-  (76% vs 56%). The price: it also flags about half of its *correct* answers.
-- **In absolute terms:** Model C is still right on fewer than 1 in 3 field photos.
+- **Calibration is better on the field-test.** C's confidence is closer to its real accuracy (field-test ECE 0.247 vs 0.385), and its
+  warning catches more wrong answers (field-test: 76.4% vs 56.2%). The price: it also flags about half of its *correct* answers
+  (field-test: 52.0% vs 40.3% for A). On field-val the pattern is the same: wrong answers flagged 78.8% vs 62.3%, correct ones 55.1% vs 36.2%.
+- **In absolute terms:** Model C is still right on fewer than 1 in 3 field photos (field-test 31.78%).
 
 ### Classes that were never pasted got worse
 - **Why some classes were never pasted:** background pasting needs a clean leaf mask. For 5 classes (Corn common rust, Grape esca, Grape
@@ -266,11 +269,11 @@ Strong augmentation alone and background pasting alone did nothing for field acc
 ### One temperature can't fit both lab and field photos
 Temperature scaling divides the logits by one number T to fix over- or under-confidence. For Model C:
 - **T fitted on grouped PlantVillage val (T = 0.54):**
-  - lab: ECE 0.096 → 0.0015 (fixed)
-  - field-test: ECE 0.25 → 0.48 (twice as bad)
+  - grouped PlantVillage test: ECE 0.096 → 0.0015 (fixed)
+  - PlantDoc field-test: ECE 0.247 → 0.475 (about twice as bad)
 - **T fitted on PlantDoc field-val (T = 1.47):**
-  - field-test: ECE 0.065 (fixed)
-  - but 97% of *correct* field answers then get the low-confidence warning, and lab ECE becomes 0.40
+  - PlantDoc field-test: ECE 0.247 → 0.065 (fixed)
+  - but 97.3% of *correct* field-test answers then get the low-confidence warning, and grouped PlantVillage test ECE becomes 0.404
 
 **What this means:** the model's confidence means something different on lab and field photos, so **Model C ships without a
 temperature**. Its 0.70 warning is a rough heuristic, not a calibrated threshold.
@@ -287,7 +290,7 @@ With 7 photos this proves nothing, but it's a useful counterweight: **the PlantD
 
 ### Takeaway
 Lab-side tricks (augmentation, pasting leaves on real backgrounds, label smoothing) gave a consistent ~4-point gain on field-val over
-3 seeds, a non-significant 3.4-point gain on the held-out field-test, and better-calibrated confidence. **They don't close the lab-to-field
+3 seeds, a non-significant 3.4-point gain on the held-out field-test, and better-calibrated confidence (field-test ECE 0.247 vs 0.385). **They don't close the lab-to-field
 gap.** The real fix is training on field photos, which I haven't done here, because PlantDoc is my only field test set.
 
 ## Analysis

@@ -435,7 +435,7 @@ to call. The final PlantDoc field-test and the `test_images/` check are also on 
 **Final, touched once: PlantDoc field-test (236 images)**
 - **Memory dry run first:** the same script, settings and guard on field-val with the winner's logits cache moved aside, so every image
   was loaded again. It fitted (lowest 4.39 GB free) and reproduced the cached logits exactly (max difference 0.0).
-- **Model C 31.78% (75/236) vs Model A 28.39% (67/236).** ECE 0.248 vs 0.385. Paired on the same images: C alone right on 26, A alone on
+- **Model C 31.78% (75/236) vs Model A 28.39% (67/236).** ECE 0.247 vs 0.385 (field-test). Paired on the same images: C alone right on 26, A alone on
   18. **Exact McNemar p = 0.29**; paired bootstrap 95% CI for C − A: **−2.1 to +8.9 points**. **This is not a significant improvement on
   the held-out field set.** It points the same way as field-val, but 236 images can't confirm it.
 - **Temperature on field-test** (to confirm the no-temperature decision): T_pv makes field ECE worse (0.25 → 0.48); T_field gets it to 0.065

@@ -71,15 +71,24 @@ def main():
     df = pd.DataFrame(rows)
     df.to_csv(config.OUTPUT_DIR / "opt_comparison.csv", index=False)
 
-    lines = ["| Run | Grouped PV test acc | PV macro F1 | Field-val acc | Field-val ECE | Correct flagged | Wrong flagged |"
-             + (" Field-test acc |" if "ftest_acc" in df else ""),
-             "|---|---|---|---|---|---|---|" + ("---|" if "ftest_acc" in df else "")]
+    # every header names its eval set; "flagged" = share of correct / wrong answers that get the <0.70 warning
+    has_test = "ftest_acc" in df
+    head = ["Run", "Grouped PV test acc", "Grouped PV test macro F1", "Field-val acc", "Field-val ECE",
+            "Field-val correct flagged", "Field-val wrong flagged"]
+    if has_test:
+        head += ["Field-test acc", "Field-test macro F1", "Field-test ECE", "Field-test correct flagged",
+                 "Field-test wrong flagged"]
+    lines = ["| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for r in rows:
         cells = [r["run"], f"{r.get('pv_acc', float('nan')):.2f}%", f"{r.get('pv_f1', float('nan')):.4f}",
                  f"{r['fval_acc']:.2f}%", f"{r['fval_ece']:.3f}", f"{r['fval_correct_flagged']:.1f}%",
                  f"{r['fval_wrong_flagged']:.1f}%"]
-        if "ftest_acc" in df:
-            cells.append(f"{r['ftest_acc']:.2f}%" if r.get("ftest_acc") is not None else "-")
+        if has_test:
+            if r.get("ftest_acc") is not None and not np.isnan(r["ftest_acc"]):
+                cells += [f"{r['ftest_acc']:.2f}%", f"{r['ftest_f1']:.4f}", f"{r['ftest_ece']:.3f}",
+                          f"{r['ftest_correct_flagged']:.1f}%", f"{r['ftest_wrong_flagged']:.1f}%"]
+            else:
+                cells += ["-"] * 5
         lines.append("| " + " | ".join(cells) + " |")
 
     summary = []

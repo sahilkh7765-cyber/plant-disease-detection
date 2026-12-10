@@ -40,3 +40,8 @@ NEG_SPLIT_FILE = OUTPUT_DIR / "split_negatives.json"
 NEG_HOLDOUT = 500  # never used for training or validation
 NEG_CAP_FACTOR = 3  # negatives capped at 3x the average leaf class size
 LOW_CONF = 0.70  # below this top-1 probability the app shows a warning
+
+# Field-photo optimisation of the 38-class model (Model C)
+GROUPED_SPLIT_FILE = OUTPUT_DIR / "split_grouped.json"  # near-duplicates kept in one split
+PLANTDOC_DIR = ROOT / "data" / "plantdoc"  # real field photos, evaluation only (never trained on)
+MASK_DIR = ROOT / "data" / "masks"  # leaf masks for background replacement

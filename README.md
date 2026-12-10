@@ -10,12 +10,15 @@ when the top prediction is below 70% confidence.
   and no server is involved, so images aren't uploaded anywhere.
 - **Full app with Grad-CAM:** the Gradio app (`app.py`) runs locally or via Docker (see below). It isn't hosted,
   because Gradio/Docker Spaces on Hugging Face need a paid plan.
-- **Two deployed models, side by side** (both EfficientNet-B0; pick one or "Compare both" in the app and the browser demo):
+- **Three deployed models, side by side** (all EfficientNet-B0; pick one or "Compare all" in the app and the browser demo):
   - **Model A** (38 classes, `models/model_38.pth`): **99.69% accuracy / 0.9947 macro F1** on the 8,146 held-out
     PlantVillage test leaves. Always names a crop disease, even for a car.
   - **Model B** (39 classes, `models/model_39.pth`): **99.55% / 0.9921** on the same leaves, and **99.2% of 500 held-out
     non-leaf/unsupported images rejected**, but it also rejected 6 of 7 real field photos of supported crops.
     See [Two models and what went wrong](#two-models-and-what-went-wrong).
+  - **Model C** (38 classes, `models/model_38_field.pth`): a **field-tuned experiment**. On 236 held-out PlantDoc field photos it scored
+    **31.8% vs Model A's 28.4%**, which is **not statistically significant**, with better-calibrated confidence.
+    See [Model C: tuning the 38-class model for field photos](#model-c-tuning-the-38-class-model-for-field-photos-an-experiment).
 - Stack: PyTorch, torchvision, Gradio, ONNX / onnxruntime-web, Docker
 
 ![Grad-CAM examples](docs/gradcam_examples.png)
@@ -178,6 +181,115 @@ the experiments below.
 - **Grouped splits.** Split by physical leaf (and by source for the negatives) instead of by image, so near-duplicates can't sit in
   both train and test and inflate the scores.
 
+The last two ideas, plus a real field test set, are tried in the next section.
+
+## Model C: tuning the 38-class model for field photos (an experiment)
+
+**Goal:** make the 38-class model better on real field photos without touching Model B. I changed one thing per run
+(EfficientNet-B0, 5 epochs, same hyperparameters as above), chose between configs only on a field *validation* set, and looked at the
+field *test* set once, at the end. Model C is the result. **It is shipped as an experiment, not as an improvement I can prove.**
+
+### What was measured, and on what
+- **Grouped PlantVillage split** (`outputs/split_grouped.json`; the original split is unchanged):
+  - **How:** every image gets a 64-bit perceptual hash, and images of the same class within Hamming distance 4 are merged into groups.
+    Whole groups go to train / val / test (38,015 / 8,146 / 8,144).
+  - **Coverage:** only 2.6% of images end up in a group of 2+. A hash finds near-identical photos, not the same leaf from another angle.
+- **Model A on the original test images that have no near-duplicate in its training data** (7,955 of 8,146): **99.69%**, the same as on
+  the full test set. So near-duplicates were *not* inflating Model A's lab score, at least not ones a hash can find.
+- **PlantDoc field photos** (Singh et al., 2020, CC BY 4.0, see [credits](#dataset-and-credits)):
+  - **Mapping:** 27 PlantDoc classes map onto 27 of our 38. Some mappings are judgement calls, listed in the credits.
+  - **Field-val:** 2,323 PlantDoc "train" images, **never trained on**, used only to compare configs. I removed 15 that are identical to
+    PlantDoc test images and 2 that are near-duplicates of my own informal test photos.
+  - **Field-test:** the 236 PlantDoc "test" images, **evaluated once, after the winning config was fixed**.
+- **Metrics:**
+  - accuracy and macro F1
+  - **ECE** (expected calibration error, 15 bins): how far the confidence is from the actual accuracy; lower is better
+  - **the 0.70 warning:** the % of correct answers it flags and the % of wrong answers it flags
+
+### Runs (seed 42, grouped split)
+
+| Run | Change | Grouped PV test acc | Field-val acc | Field-val ECE |
+|---|---|---|---|---|
+| Model A (old) | random split, as shipped | (not comparable*) | 20.32% | 0.420 |
+| a | baseline on the grouped split | 99.78% | 20.10% | 0.579 |
+| b | strong augmentation (crop, perspective, colour, blur, erasing) | 99.69% | 19.59% | 0.510 |
+| c | background pasting (leaf cut out and pasted on real photos) | 99.55% | 20.06% | 0.368 |
+| d | b + c | 99.63% | 24.88% | 0.340 |
+| e | d + label smoothing 0.1 | 99.64% | 25.70% | 0.222 |
+
+\*Model A trained on the random split, so many grouped-test images were in its training data.
+
+Strong augmentation alone and background pasting alone did nothing for field accuracy. Only the combination helped.
+
+**Seed repeats of the best two configs** (field-val accuracy):
+
+| Config | Seed 42 | Seed 43 | Seed 44 | Mean ± std | Mean field-val ECE |
+|---|---|---|---|---|---|
+| d | 24.88% | 22.04% | 24.58% | 23.83 ± 1.56% | 0.354 |
+| e | 25.70% | 24.49% | 24.41% | 24.87 ± 0.72% | 0.264 |
+
+- **Winner rule (fixed before the seed repeats):** higher mean field-val accuracy over 3 seeds; if the two are within the seed spread, the
+  lower field-val ECE wins. The 1.03-point gap is within the spread (d's std is 1.56), so ECE decided it: **e**.
+- **Model C** is the seed-42 run of e, a choice also fixed in advance so I couldn't pick the luckiest seed.
+- **Against the baseline:** all six d/e runs (22.0–25.7%) are above baseline a (20.10%) and Model A (20.32%) on field-val. The baseline
+  itself was only run with one seed.
+- **Lab accuracy:** it barely moved (99.64% vs 99.78% on the grouped test).
+
+### Final result on the held-out field-test (236 PlantDoc images, looked at once)
+
+| Model | Accuracy | Macro F1 | ECE | Correct answers flagged by the 0.70 warning | Wrong answers flagged |
+|---|---|---|---|---|---|
+| Model A | 28.39% (67/236) | 0.280 | 0.385 | 40.3% | 56.2% |
+| Model C | 31.78% (75/236) | 0.323 | 0.248 | 52.0% | 76.4% |
+
+- **The accuracy gain is not statistically significant.** On the same 236 images, only C was right on 26 and only A on 18: exact McNemar
+  p = 0.29, paired bootstrap 95% CI for C − A: **−2.1 to +8.9 points**. It points the same way as field-val, but this test set is too
+  small to confirm it.
+- **Calibration is better.** C's confidence is closer to its real accuracy (ECE 0.25 vs 0.39), and its warning catches more wrong answers
+  (76% vs 56%). The price: it also flags about half of its *correct* answers.
+- **In absolute terms:** Model C is still right on fewer than 1 in 3 field photos.
+
+### Classes that were never pasted got worse
+- **Why some classes were never pasted:** background pasting needs a clean leaf mask. For 5 classes (Corn common rust, Grape esca, Grape
+  black rot, Peach healthy, Corn healthy) no mask passed my quality checks, so their leaves were never shown on a real background.
+- **What happened on PlantDoc field-val:**
+
+  | Class (field-val images) | b: strong aug only | d: + pasting | e: + label smoothing (Model C) |
+  |---|---|---|---|
+  | Corn common rust (106) | 20% | 6% | 5% |
+  | Grape black rot (56) | 55% | 30% | 32% |
+  | Peach healthy (103) | 1% | 0% | 0% |
+
+- **A plausible reason** (not proven, small counts, one seed): the model learns "cluttered background → not one of the classes that only
+  ever had plain backgrounds". **Uneven augmentation across classes can create a new shortcut while removing an old one.**
+
+### One temperature can't fit both lab and field photos
+Temperature scaling divides the logits by one number T to fix over- or under-confidence. For Model C:
+- **T fitted on grouped PlantVillage val (T = 0.54):**
+  - lab: ECE 0.096 → 0.0015 (fixed)
+  - field-test: ECE 0.25 → 0.48 (twice as bad)
+- **T fitted on PlantDoc field-val (T = 1.47):**
+  - field-test: ECE 0.065 (fixed)
+  - but 97% of *correct* field answers then get the low-confidence warning, and lab ECE becomes 0.40
+
+**What this means:** the model's confidence means something different on lab and field photos, so **Model C ships without a
+temperature**. Its 0.70 warning is a rough heuristic, not a calibrated threshold.
+
+### My 7 web photos (informal, not used for any choice)
+I ran the same 7 crop photos as in the previous section through A and C **once, after everything else was fixed**. **Informal**: n = 7,
+labels from the photo sources, and two of the photos also appear in PlantDoc (removed from field-val, see above).
+- **Model A:** 4 of 7 right.
+- **Model C:** 2 of 7 right (Grape black rot and Strawberry leaf scorch). It lost Pepper bacterial spot and Potato early blight, which A
+  got right with low confidence.
+- **Both:** called Tomato Septoria leaf spot "early blight" at about 90%, and named a disease for a sports car (with the warning).
+
+With 7 photos this proves nothing, but it's a useful counterweight: **the PlantDoc gain did not show up on my own photos**.
+
+### Takeaway
+Lab-side tricks (augmentation, pasting leaves on real backgrounds, label smoothing) gave a consistent ~4-point gain on field-val over
+3 seeds, a non-significant 3.4-point gain on the held-out field-test, and better-calibrated confidence. **They don't close the lab-to-field
+gap.** The real fix is training on field photos, which I haven't done here, because PlantDoc is my only field test set.
+
 ## Analysis
 
 - **All three models reach >99% test accuracy in 5 epochs.** PlantVillage is a relatively easy benchmark: one leaf per
@@ -201,13 +313,15 @@ the experiments below.
 
 - **Lab images ≠ field images.** PlantVillage photos were taken in controlled conditions: a single detached leaf on a uniform
   background. The original PlantVillage paper (Mohanty et al., 2016) reported that accuracy fell to about 31% when their
-  model was tested on images from other sources (cluttered backgrounds, several leaves, shadows, different cameras). **I have no proper
-  field-photo test set, so the >99% figures only apply to PlantVillage-style images.** In a small informal test (7 web photos
-  of supported crops), Model B rejected 6 as "Not a leaf", and Model A got 4 right, mostly with low confidence
-  (see [Two models and what went wrong](#two-models-and-what-went-wrong)).
+  model was tested on images from other sources (cluttered backgrounds, several leaves, shadows, different cameras). **The >99% figures
+  only apply to PlantVillage-style images.** On PlantDoc field photos the 38-class models score **28–32%** (Model C section). PlantDoc
+  itself has noisy labels (one of my photos appears there under a different disease) and only 27 of the 38 classes, so that number
+  is a rough field estimate too. In a small informal test (7 web photos of supported crops), Model B rejected 6 as "Not a leaf",
+  Model A got 4 right (mostly with low confidence) and Model C got 2 right.
 - **Possible optimistic bias in the split.** PlantVillage often has several photos of the same physical leaf.
-  I used a random stratified split (as specified), not a split grouped by leaf, so near-duplicate images of one leaf can end up in both train and
-  test. This likely inflates test accuracy somewhat.
+  Models A and B use a random stratified split (as specified), so near-duplicate images of one leaf can end up in both train and test.
+  I later checked this with a perceptual hash. Model A scored the same 99.69% on the test images that have no near-duplicate in its
+  training data, but a hash only finds near-identical photos, so the same leaf photographed from another angle can still leak.
 - **"Not a leaf" is not real unknown detection.** The 39th class was trained on five specific image sources and tested on
   more images from the same sources. It reduces but does not eliminate confident wrong answers: an elephant photo still came out
   as corn leaf blight at 96%. A disease of a supported crop that isn't among the 38 classes (or a different crop that looks like
@@ -216,8 +330,8 @@ the experiments below.
   SourceForge returned HTTP 403. STL-10 was skipped on purpose (96 px images would have to be upscaled, so the model might learn "blurry =
   not a leaf"). So only 744 plain-background leaves of unsupported plants were used, and 1,257 of the 6,044 collected negatives were left
   out by the 3× cap.
-- **Single run.** One seed, 5 epochs, no hyperparameter tuning. The ranking between the models, and the small leaf accuracy drop
-  of the 39-class model, could change with different seeds or longer training.
+- **Single run.** Models A and B: one seed, 5 epochs, no hyperparameter tuning. The ranking between the models, and the small leaf
+  accuracy drop of the 39-class model, could change with different seeds or longer training. (Model C's config was repeated with 3 seeds.)
 - **Not a diagnostic tool.** This is a student project for learning. Don't make agricultural decisions based on it.
 
 ## Project structure
@@ -227,24 +341,35 @@ src/
   config.py      paths, seed, hyperparameters
   dataset.py     stratified 70/15/15 split (cached in outputs/split.json), transforms, DataLoaders
   model.py       MobileNetV2 / ResNet18 / EfficientNet-B0 with a new classification head
-  train.py       training loop (AdamW, cosine LR, mixed precision), --subset for quick tests, --negatives for 39 classes
+  train.py       training loop (AdamW, cosine LR, mixed precision), --subset for quick tests, --negatives for 39 classes,
+                 --split grouped / --aug strong / --bg-paste / --label-smoothing / --seed for the Model C experiments
   evaluate.py    test accuracy, macro F1, confusion matrix, size, CPU latency, --compare table,
                  --rejection / --compare-neg for the "Not a leaf" metrics
   gradcam.py     Grad-CAM with hooks (no extra library)
-  predict.py     load checkpoint + top-k prediction (also a CLI), warning text, compare_models() for A vs B
+  predict.py     load checkpoint + top-k prediction (also a CLI), warning text, compare_models() for A / B / C
+  grouping.py    perceptual hash, near-duplicate groups, grouped 70/15/15 split
+  background.py  leaf masks (colour threshold + quality checks) and pasting a leaf onto a real background
+  field_eval.py  logits on PlantVillage / PlantDoc eval sets, accuracy, macro F1, ECE, temperature fitting
 scripts/
   download_data.py   downloads PlantVillage from Hugging Face (no login needed)
   download_negatives.py  builds data/negatives/ for the "Not a leaf" class (COCO, DTD, Flowers-102, Folio, Swedish Leaf)
   make_examples.py   example images + Grad-CAM figure
-  export_onnx.py     export both models to ONNX + parity check against PyTorch
-  field_test.py      informal field-photo test of both models -> outputs/field_test.csv (photos not in the repo)
+  export_onnx.py     export the models to ONNX + parity check against PyTorch
+  field_test.py      informal field-photo test of A vs B (or A vs a candidate with --candidate) (photos not in the repo)
+  make_grouped_split.py   hashes PlantVillage and writes outputs/split_grouped.json
+  download_plantdoc.py    PlantDoc field photos -> data/plantdoc/ (27 classes mapped to PlantVillage labels)
+  check_plantdoc_overlap.py  removes near-duplicates of the field-test / my own photos from field-val
+  make_masks.py, mask_class_sheet.py   leaf masks + per-class paste plan, contact sheets for checking them by eye
+  opt_eval.py, calibrate.py, opt_report.py   evaluate runs, temperature scaling, outputs/opt_comparison.md
   deploy_space.ps1   upload space_static/ to a free static Hugging Face Space
-space_static/    in-browser demo: index.html, app.js, model_38.onnx / model_39.onnx, class_names_38/39.json, Space README
-app.py           Gradio app: Model A, Model B or Compare both (top-3 + Grad-CAM for each), local / Docker
+space_static/    in-browser demo: index.html, app.js, model_38.onnx / model_39.onnx / model_38_field.onnx,
+                 class_names_38/39.json, Space README
+app.py           Gradio app: Model A, B, C or Compare all (top-3 + Grad-CAM for each), local / Docker
 tests/           pytest: model loads, output shape, probabilities sum to 1, Grad-CAM, warnings, negative split, ONNX,
-                 both shipped checkpoints (38 / 39 classes) and compare_models()
-models/model_38.pth   Model A: 38-class EfficientNet-B0 checkpoint (16 MB)
-models/model_39.pth   Model B: 39-class EfficientNet-B0 checkpoint (16 MB)
+                 the shipped checkpoints (38 / 39 / 38 classes) and compare_models(), grouped split
+models/model_38.pth         Model A: 38-class EfficientNet-B0 checkpoint (16 MB)
+models/model_39.pth         Model B: 39-class EfficientNet-B0 checkpoint (16 MB)
+models/model_38_field.pth   Model C: 38-class field-tuned experiment (16 MB)
 ```
 
 ## How to reproduce
@@ -281,6 +406,17 @@ python -m src.evaluate --rejection efficientnet_neg    # new model
 python -m src.evaluate --compare-neg                   # writes outputs/comparison_negatives.md
 python scripts/field_test.py                           # both models on your own photos in test_images/ (e.g. apple_scab_1.jpg)
 
+# Model C experiments (grouped split + PlantDoc field set); every flag was smoke-tested with --subset 500 --epochs 1 first
+python scripts/make_grouped_split.py --threshold 4      # -> outputs/split_grouped.json
+python scripts/download_plantdoc.py                    # ~950 MB -> data/plantdoc/ (git-ignored)
+python scripts/check_plantdoc_overlap.py               # drop near-duplicates from field-val
+python scripts/make_masks.py                           # leaf masks + paste plan -> data/masks/ (git-ignored)
+python -m src.train --model efficientnet --epochs 5 --split grouped --run-name baseline
+python -m src.train --model efficientnet --epochs 5 --split grouped --aug strong --bg-paste --label-smoothing 0.1 --run-name strongaug_bg_ls
+python scripts/opt_eval.py outputs/opt_strongaug_bg_ls/best.pth --sets pv_val_grouped pv_test_grouped field_val
+python scripts/opt_report.py                           # writes outputs/opt_comparison.md
+python scripts/opt_eval.py outputs/opt_strongaug_bg_ls/best.pth --sets field_test --final   # once, at the very end
+
 pytest
 python app.py                            # http://localhost:7860
 ```
@@ -297,7 +433,7 @@ python -m src.gradcam examples\tomato_0.jpg --out cam.png
 
 ```powershell
 pip install onnx onnxruntime
-python scripts/export_onnx.py                          # writes space_static/model_38.onnx, model_39.onnx + class lists
+python scripts/export_onnx.py                          # writes space_static/model_38.onnx, model_39.onnx, model_38_field.onnx + class lists
 python -m http.server 8000 --directory space_static    # open http://localhost:8000
 .\scripts\deploy_space.ps1 -User <your-hf-username>    # after logging in yourself with: hf auth login
 ```
@@ -329,5 +465,13 @@ docker run -p 7860:7860 plant-disease
   official image counts exactly (DTD 5,640 / 47 classes, Flowers-102 8,189 / 102 classes). None of the 102 flower classes is one of the
   14 crops; "grape hyacinth", "corn poppy", "orange dahlia" and "thorn apple" only share a word with a crop name. Flavia
   (SourceForge) was planned but refused the download (HTTP 403).
+- **PlantDoc** (field photos, used only for evaluation, never for training): Singh, Jain, Jain, Kayal, Kumawat & Batra, *PlantDoc: A
+  Dataset for Visual Plant Disease Detection*, CODS-COMAD 2020. [github.com/pratikkayal/PlantDoc-Dataset](https://github.com/pratikkayal/PlantDoc-Dataset),
+  **CC BY 4.0**. Not in this repo; `scripts/download_plantdoc.py` downloads it into the git-ignored `data/plantdoc/`.
+  - **Coverage:** 27 of its classes map onto 27 of our 38 PlantVillage classes; "Tomato two spotted spider mites leaf" (2 images) was dropped.
+  - **Judgement-call mappings:** "Apple rust leaf" → Cedar apple rust; "Bell_pepper leaf spot" → Bacterial spot; "Cherry leaf" → Cherry
+    healthy; "Corn leaf blight" → Northern Leaf Blight; "Soyabean leaf" → Soybean healthy; "Tomato leaf yellow virus" → Yellow Leaf Curl Virus;
+    "Tomato mold leaf" → Leaf Mold.
+  - **Not covered by PlantDoc:** 11 PlantVillage classes have no PlantDoc images, so the field numbers say nothing about them.
 - Grad-CAM: Selvaraju et al., *Grad-CAM: Visual Explanations from Deep Networks via Gradient-based Localization*, ICCV 2017.
 - Pretrained weights: torchvision (ImageNet-1k).

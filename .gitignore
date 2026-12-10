@@ -27,3 +27,6 @@ flagged/
 
 # copyrighted test photos from the internet (local only)
 test_images/
+
+# local agent instructions (a copy of CLAUDE.md for other tools), not part of the project
+AGENTS.md

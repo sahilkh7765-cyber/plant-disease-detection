@@ -9,9 +9,11 @@ SPLIT_FILE = OUTPUT_DIR / "split.json"
 # Two EfficientNet-B0 checkpoints are shipped side by side (see README "Two models and what went wrong")
 MODEL_38_PATH = MODELS_DIR / "model_38.pth"  # Model A: 38 crop classes, always names a disease
 MODEL_39_PATH = MODELS_DIR / "model_39.pth"  # Model B: + "Not a leaf / unsupported"
+MODEL_38_FIELD_PATH = MODELS_DIR / "model_38_field.pth"  # Model C: 38 classes, field-tuned experiment (README)
 MODELS = {
     "A": ("Model A: 38 classes", MODEL_38_PATH),
     "B": ("Model B: 39 classes (rejects non-leaves)", MODEL_39_PATH),
+    "C": ("Model C: 38 classes, field-tuned experiment", MODEL_38_FIELD_PATH),
 }
 BEST_MODEL_PATH = MODEL_39_PATH  # default for the CLI scripts
 

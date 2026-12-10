@@ -14,9 +14,10 @@ checkpoints/
 *.pth
 *.pt
 
-# only the two small deployment checkpoints are tracked (~16 MB each)
+# only the small deployment checkpoints are tracked (~16 MB each)
 !models/model_38.pth
 !models/model_39.pth
+!models/model_38_field.pth
 
 # misc
 .vscode/

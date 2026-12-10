@@ -1,4 +1,4 @@
-"""Tests for the two shipped checkpoints (Model A: 38 classes, Model B: 39) and the compare function.
+"""Tests for the shipped checkpoints (A: 38 classes, B: 39, C: 38 field-tuned) and the compare function.
 
 These use the real files in models/ (tracked in git, ~16 MB each), so they also catch a broken
 or swapped checkpoint before it gets deployed.
@@ -7,6 +7,7 @@ import json
 
 import numpy as np
 import pytest
+import torch
 from PIL import Image
 
 from src import config
@@ -25,9 +26,10 @@ def image():
     return Image.fromarray(rng.integers(0, 255, (300, 260, 3), dtype=np.uint8))
 
 
-def test_both_checkpoints_exist():
-    assert config.MODEL_38_PATH.exists() and config.MODEL_39_PATH.exists()
-    assert set(config.MODELS) == {"A", "B"}
+def test_all_checkpoints_exist():
+    for _, path in config.MODELS.values():
+        assert path.exists(), path
+    assert set(config.MODELS) == {"A", "B", "C"}
 
 
 def test_model_a_has_38_classes_without_reject(models):
@@ -47,17 +49,36 @@ def test_model_b_has_39_classes_with_reject_last(models):
     assert class_names[:38] == models["A"][1]
 
 
-def test_compare_models_returns_both(models, image):
+def test_model_c_is_a_separate_38_class_model(models):
+    model, class_names, model_name = models["C"]
+    assert model_name == "efficientnet"
+    assert not model.training
+    # same 38 labels in the same order as Model A, so A and C can be compared directly
+    assert class_names == models["A"][1]
+    assert config.NEG_CLASS not in class_names
+    # but different weights (catches a copied Model A file)
+    a, c = models["A"][0].state_dict(), model.state_dict()
+    assert any(not torch.equal(a[k], c[k]) for k in a)
+
+
+def test_compare_models_returns_all(models, image):
     out = compare_models(models, image, top_k=3)
-    assert set(out) == {"A", "B"}
+    assert set(out) == {"A", "B", "C"}
     for res in out.values():
         probs = [p for _, p in res["top"]]
         assert len(probs) == 3
         assert probs == sorted(probs, reverse=True)
         assert all(0.0 <= p <= 1.0 for p in probs)
         assert res["warning"] in ("", LOW_CONF_MESSAGE, REJECT_MESSAGE)
-    # Model A can never output the reject class
-    assert all(name != config.NEG_CLASS for name, _ in out["A"]["top"])
+    # the 38-class models can never output the reject class
+    for key in ("A", "C"):
+        assert all(name != config.NEG_CLASS for name, _ in out[key]["top"])
+
+
+def test_compare_models_subset(models, image):
+    # the app runs only the chosen model(s)
+    out = compare_models({"C": models["C"]}, image, top_k=1)
+    assert set(out) == {"C"} and len(out["C"]["top"]) == 1
 
 
 def test_warning_text_cases():

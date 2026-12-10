@@ -6,6 +6,7 @@ kept only on my machine (test_images/ is git-ignored). True labels come from the
 
 Run: python scripts/field_test.py
 """
+import argparse
 import csv
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src import config  # noqa: E402
-from src.predict import compare_models, is_low_confidence, load_all_models, pretty  # noqa: E402
+from src.predict import compare_models, is_low_confidence, load_all_models, load_model, predict, pretty  # noqa: E402
 
 PHOTO_DIR = config.ROOT / "test_images"
 OUT_CSV = config.OUTPUT_DIR / "field_test.csv"
@@ -52,7 +53,48 @@ def outcome(pred, truth):
     return "wrong"
 
 
+def candidate_test(ckpt, temperature):
+    """Model A vs one candidate 38-class checkpoint (e.g. the field-optimised Model C) on the same photos."""
+    model_a, names_a, _ = load_all_models("cpu")["A"]
+    model_c, names_c, _ = load_model(ckpt, "cpu")
+    rows = []
+    for path in sorted(p for p in PHOTO_DIR.iterdir() if p.suffix.lower() in IMAGE_EXTS):
+        truth = true_label(path.name)
+        if truth is None:
+            print(f"skipped (no label from filename): {path.name}")
+            continue
+        img = Image.open(path)
+        row = {"file": path.name, "true_label": truth}
+        for key, (m, names, t) in {"A": (model_a, names_a, 1.0), "C": (model_c, names_c, temperature)}.items():
+            top = predict(m, names, img, top_k=1, temperature=t)
+            row[f"{key}_top1"], row[f"{key}_conf"] = top[0][0], f"{top[0][1]:.4f}"
+            row[f"{key}_low_conf"] = is_low_confidence(top)
+            row[f"{key}_outcome"] = outcome(top[0][0], truth)
+        rows.append(row)
+        print(f"{path.name:30s} true: {pretty(truth):30s} "
+              f"A: {pretty(row['A_top1'])} {float(row['A_conf']):.1%} [{row['A_outcome']}]{' (warn)' if row['A_low_conf'] else ''}   "
+              f"C: {pretty(row['C_top1'])} {float(row['C_conf']):.1%} [{row['C_outcome']}]{' (warn)' if row['C_low_conf'] else ''}")
+    out = config.OUTPUT_DIR / "field_test_candidate.csv"
+    with open(out, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    crops = [r for r in rows if r["true_label"] != config.NEG_CLASS]
+    for key in ("A", "C"):
+        print(f"Crop photos n={len(crops)}: {key} correct {sum(r[f'{key}_outcome'] == 'correct' for r in crops)}, "
+              f"low-confidence warnings {sum(r[f'{key}_low_conf'] for r in crops)}")
+    print(f"Informal test, not a benchmark. Wrote {out}")
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--candidate", help="compare Model A with this 38-class checkpoint instead of A vs B")
+    parser.add_argument("--temperature", type=float, default=1.0, help="temperature for the candidate")
+    args = parser.parse_args()
+    if args.candidate:
+        candidate_test(args.candidate, args.temperature)
+        return
+
     photos = sorted(p for p in PHOTO_DIR.iterdir() if p.suffix.lower() in IMAGE_EXTS)
     models = load_all_models("cpu")
     rows, skipped = [], []

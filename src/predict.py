@@ -68,10 +68,11 @@ def pretty(name):
 
 
 @torch.no_grad()
-def predict(model, class_names, pil_img, top_k=3):
-    """Returns a list of (class_name, probability), highest first."""
+def predict(model, class_names, pil_img, top_k=3, temperature=1.0):
+    """Returns a list of (class_name, probability), highest first.
+    temperature > 1 softens the probabilities (temperature scaling); it never changes the ranking."""
     device = next(model.parameters()).device
-    probs = torch.softmax(model(preprocess(pil_img).to(device)), dim=1)[0]
+    probs = torch.softmax(model(preprocess(pil_img).to(device)) / temperature, dim=1)[0]
     top = torch.topk(probs, k=min(top_k, len(class_names)))
     return [(class_names[i], p.item()) for p, i in zip(top.values, top.indices)]
 

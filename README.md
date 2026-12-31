@@ -478,3 +478,10 @@ docker run -p 7860:7860 plant-disease
   - **Not covered by PlantDoc:** 11 PlantVillage classes have no PlantDoc images, so the field numbers say nothing about them.
 - Grad-CAM: Selvaraju et al., *Grad-CAM: Visual Explanations from Deep Networks via Gradient-based Localization*, ICCV 2017.
 - Pretrained weights: torchvision (ImageNet-1k).
+
+## Contributors
+
+- [sahilkh7765-cyber](https://github.com/sahilkh7765-cyber): Team Lead, Code and Model Optimisation
+- [Vedika775](https://github.com/Vedika775): Code and Model Optimisation
+- [Bushra0808](https://github.com/Bushra0808): Research and Dataset Analysis
+- [vedantm0702](https://github.com/vedantm0702): Research and Dataset Analysis
